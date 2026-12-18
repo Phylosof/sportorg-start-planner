@@ -14,10 +14,14 @@ UI_PATH = Path(__file__).with_name("ui.html")
 
 class PlannerServer:
     def __init__(
-        self, state: PlannerState, apply_changes: Callable[[], Dict[str, Any]]
+        self,
+        state: PlannerState,
+        apply_changes: Callable[[], Dict[str, Any]],
+        apply_progress: Callable[[], Dict[str, Any]],
     ) -> None:
         self.state = state
         self.apply_changes = apply_changes
+        self.apply_progress = apply_progress
         # Any page in the user's browser can reach localhost, so every API call
         # must carry this per-run token taken from the URL we open.
         self.token = secrets.token_urlsafe(16)
@@ -49,7 +53,7 @@ class PlannerServer:
 
     def handle_api(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
         if path == "/api/state":
-            return self.state.view()
+            return self._view()
         if path == "/api/group":
             self.state.set_group(
                 str(body["id"]), str(body.get("first_start", "")), str(body["interval"])
@@ -67,13 +71,15 @@ class PlannerServer:
             seed = body.get("seed")
             self.state.run_draw(int(seed) if seed is not None else None)
         elif path == "/api/apply":
-            outcome = self.apply_changes()
-            view = self.state.view()
-            view["applied"] = outcome
-            return view
+            self.apply_changes()
         else:
             raise LookupError(path)
-        return self.state.view()
+        return self._view()
+
+    def _view(self) -> Dict[str, Any]:
+        view = self.state.view()
+        view["apply"] = self.apply_progress()
+        return view
 
 
 def _make_handler(server: PlannerServer):

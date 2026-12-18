@@ -1,6 +1,7 @@
 import io
 import json
 import threading
+import time
 import urllib.request
 
 from start_planner.__main__ import StartPlannerPlugin
@@ -19,7 +20,11 @@ class FakeHost:
             self.sent.append(message)
             if "method" in message and "id" in message:
                 reply = {"jsonrpc": "2.0", "id": message["id"], "result": {"updated": True}}
-                threading.Thread(target=self.plugin.handle, args=(reply,)).start()
+                threading.Thread(target=self._answer_later, args=(reply,)).start()
+
+    def _answer_later(self, reply):
+        time.sleep(0.2)  # SportOrg answers from its GUI timer, not at once
+        self.plugin.handle(reply)
 
     def flush(self):
         pass
@@ -61,11 +66,18 @@ def test_open_edit_and_apply_through_web_ui(example_race):
         gid = state["groups"][0]["id"]
         state = call(url, "/api/group", {"id": gid, "first_start": "12:00", "interval": "2"})
         assert next(g for g in state["groups"] if g["id"] == gid)["first_start_str"] == "12:00:00"
+        started = time.monotonic()
         state = call(url, "/api/apply", {})
-        assert state["applied"]["failed"] == 0
-        assert state["applied"]["applied"] > 0 and state["pending"] == 0
-        updates = [m for m in host.sent if m.get("method") == "sportorg.person.update"]
-        assert len(updates) == state["applied"]["applied"]
+        while state["apply"]["running"]:
+            time.sleep(0.05)
+            state = call(url, "/api/state")
+        # Answers take 0.2 s each; sent together they must not add up.
+        assert time.monotonic() - started < 3
+        apply = state["apply"]
+        assert apply["failed"] == 0 and apply["done"] == apply["total"] > 30
+        assert state["pending"] == 0
+        sent = [m for m in host.sent if m.get("method") in ("sportorg.person.update", "sportorg.group.update")]
+        assert len(sent) == apply["total"]
         assert any(m.get("method") == "sportorg.settings.update" for m in host.sent)
     finally:
         plugin.server.stop()

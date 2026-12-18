@@ -1,11 +1,13 @@
 """SportOrg start planner plugin: stdio JSON-RPC entry point."""
 
+import io
 import json
+import os
 import sys
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict
 
 if not __package__:
     # Started as a file path (SportOrg's "executable + arguments" setup), so
@@ -36,11 +38,12 @@ class StartPlannerPlugin:
         self._out = out or sys.stdout
         self._write_lock = threading.Lock()
         self._next_id = 0
-        self._pending: Dict[str, threading.Event] = {}
-        self._responses: Dict[str, Dict[str, Any]] = {}
+        self._pending: Dict[str, Callable[[Dict[str, Any]], None]] = {}
+        self._progress_lock = threading.Lock()
+        self.progress: Dict[str, Any] = {"running": False, "total": 0, "done": 0, "failed": 0, "errors": []}
         self._open_browser = open_browser
         self.state = PlannerState(self.save_settings)
-        self.server = PlannerServer(self.state, self.apply_changes)
+        self.server = PlannerServer(self.state, self.apply_changes, self.apply_progress)
 
     # Incoming messages
 
@@ -123,64 +126,78 @@ class StartPlannerPlugin:
             self.state.apply_update(method, params)
 
     def handle_response(self, message: Dict[str, Any]) -> None:
-        key = str(message.get("id"))
-        event = self._pending.pop(key, None)
-        if event is not None:
-            self._responses[key] = message
-            event.set()
+        with self._write_lock:
+            callback = self._pending.pop(str(message.get("id")), None)
+        if callback is not None:
+            callback(message)
 
     # Outgoing messages
 
-    def request(self, method: str, params: Dict[str, Any], timeout: float = 10.0) -> Dict[str, Any]:
-        """Send a request to SportOrg and wait for its answer.
-
-        Must not be called from the stdin thread, which delivers the answer.
-        """
+    def _new_id(self) -> str:
         with self._write_lock:
             self._next_id += 1
-            key = "planner-{}".format(self._next_id)
-        event = threading.Event()
-        self._pending[key] = event
-        self.write_message({"jsonrpc": "2.0", "id": key, "method": method, "params": params})
-        if not event.wait(timeout):
-            self._pending.pop(key, None)
-            return {"error": {"message": "timeout"}}
-        return self._responses.pop(key)
+            return "planner-{}".format(self._next_id)
 
     def save_settings(self, settings: Dict[str, Any]) -> None:
         # Fire and forget: called with the state lock held, and the answer
         # only says "saved".
-        with self._write_lock:
-            self._next_id += 1
-            key = "planner-{}".format(self._next_id)
         self.write_message(
-            {"jsonrpc": "2.0", "id": key, "method": "sportorg.settings.update", "params": {"settings": settings}}
+            {"jsonrpc": "2.0", "id": self._new_id(), "method": "sportorg.settings.update", "params": {"settings": settings}}
         )
 
     def apply_changes(self) -> Dict[str, Any]:
-        groups, persons = self.state.pending_updates()
-        applied: List[Dict[str, Any]] = []
-        errors: List[str] = []
-        # Groups first: corridor, order and interval, then the start times.
-        for method, entity in [("sportorg.group.update", g) for g in groups] + [
-            ("sportorg.person.update", p) for p in persons
-        ]:
-            answer = self.request(
-                method,
-                {"operation": "updated", "race_id": self.state.race_id, "entity": entity},
+        """Send every pending change to SportOrg at once and return.
+
+        SportOrg applies plugin updates on its once-a-second GUI timer, so
+        waiting for each answer before sending the next took a second per
+        starter. All requests go out together; answers update the progress
+        and the plan as they arrive, including late ones.
+        """
+        with self._progress_lock:
+            if self.progress.get("running"):
+                return dict(self.progress)
+            groups, persons = self.state.pending_updates()
+            updates = [("sportorg.group.update", g) for g in groups] + [
+                ("sportorg.person.update", p) for p in persons
+            ]
+            self.progress = {"running": bool(updates), "total": len(updates), "done": 0, "failed": 0, "errors": []}
+            snapshot = dict(self.progress)
+        for method, entity in updates:
+            key = self._new_id()
+            with self._write_lock:
+                self._pending[key] = self._apply_callback(entity)
+            self.write_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": key,
+                    "method": method,
+                    "params": {"operation": "updated", "race_id": self.state.race_id, "entity": entity},
+                }
             )
-            if "error" in answer:
-                errors.append(str(answer["error"].get("message", "error")))
+        return snapshot
+
+    def _apply_callback(self, entity: Dict[str, Any]):
+        def on_answer(message: Dict[str, Any]) -> None:
+            if "error" in message:
+                error = message.get("error") or {}
+                with self._progress_lock:
+                    self.progress["failed"] += 1
+                    if len(self.progress["errors"]) < 5:
+                        self.progress["errors"].append(str(error.get("message", "error")))
             else:
-                applied.append(entity)
-        self.state.mark_applied(applied)
-        applied_groups = sum(1 for e in applied if e.get("object") == "Group")
-        return {
-            "applied": len(applied) - applied_groups,
-            "groups": applied_groups,
-            "errors": errors[:5],
-            "failed": len(errors),
-        }
+                self.state.mark_applied([entity])
+                with self._progress_lock:
+                    self.progress["done"] += 1
+            with self._progress_lock:
+                answered = self.progress["done"] + self.progress["failed"]
+                if answered >= self.progress["total"]:
+                    self.progress["running"] = False
+
+        return on_answer
+
+    def apply_progress(self) -> Dict[str, Any]:
+        with self._progress_lock:
+            return dict(self.progress, errors=list(self.progress.get("errors", [])))
 
     def write_result(self, request_id: Any, result: Dict[str, Any]) -> None:
         self.write_message({"jsonrpc": "2.0", "id": request_id, "result": result})
@@ -199,11 +216,34 @@ def _labels(language: str) -> Dict[str, str]:
     return LABELS.get(language[:2].lower(), LABELS["en"])
 
 
-def main() -> None:
+def _open_std_streams() -> None:
+    """Make stdin/stdout usable in a windowed (no console) Windows build.
+
+    SportOrg passes pipes as the standard handles, but a GUI-subsystem
+    executable may start with ``sys.stdin``/``sys.stdout`` set to None.
+    """
+    if os.name == "nt" and (sys.stdin is None or sys.stdout is None):
+        import ctypes
+        import msvcrt
+
+        kernel32 = ctypes.windll.kernel32
+        if sys.stdin is None:
+            handle = kernel32.GetStdHandle(-10)
+            sys.stdin = io.open(msvcrt.open_osfhandle(handle, os.O_RDONLY), "r", encoding="utf-8")
+        if sys.stdout is None:
+            handle = kernel32.GetStdHandle(-11)
+            sys.stdout = io.open(msvcrt.open_osfhandle(handle, 0), "w", encoding="utf-8")
+    if sys.stderr is None:
+        # Nowhere to log to; keep writes from failing.
+        sys.stderr = open(os.devnull, "w")
     # SportOrg talks UTF-8; Windows consoles may default to another code page.
-    if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8")
-        sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdin, sys.stdout):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+
+def main() -> None:
+    _open_std_streams()
     plugin = StartPlannerPlugin()
     for line in sys.stdin:
         line = line.strip()

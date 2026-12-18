@@ -36,12 +36,7 @@ jobs:
       - run: pip install "pyinstaller==5.13.2"
       - run: python packaging/build.py
       - name: Smoke test the executable
-        shell: pwsh
-        run: |
-          $init = '{"jsonrpc":"2.0","id":1,"method":"plugin.initialize","params":{"protocol_version":1,"settings":{"plugin":{}},"race":{"object":"Race","id":"r","persons":[],"groups":[],"courses":[],"organizations":[]}}}'
-          $out = $init | .\dist\sportorg-start-planner.exe
-          Write-Output $out
-          if (-not ($out -match 'phylosof.start_planner')) { throw "plugin did not answer plugin.initialize" }
+        run: python packaging/smoke_test.py dist/sportorg-start-planner.exe
       - uses: actions/upload-artifact@v4
         with:
           name: sportorg-start-planner-windows

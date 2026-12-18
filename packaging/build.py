@@ -20,9 +20,10 @@ def main() -> None:
             "--name",
             "sportorg-start-planner",
             "--onefile",
-            # SportOrg talks to the plugin over stdin/stdout, which a windowed
-            # build would not have.
-            "--console",
+            # No console window: SportOrg talks to the plugin over pipes, and
+            # the plugin reopens them itself when the windowed build has no
+            # sys.stdin/sys.stdout.
+            "--windowed",
             "--noconfirm",
             "--clean",
             "--paths",

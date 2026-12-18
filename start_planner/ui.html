@@ -60,6 +60,9 @@
   #tip { position: fixed; pointer-events: none; background: #1d2430; color: #fff; padding: 6px 9px; border-radius: 6px; font-size: 12px; display: none; z-index: 10; max-width: 320px; }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1d2430; color: #fff; padding: 9px 16px; border-radius: 8px; display: none; z-index: 10; }
   .changed { color: var(--accent); font-weight: 600; }
+  #apply-progress { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  #apply-progress .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  #apply-progress .bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   .hint { margin: -4px 0 12px; color: var(--muted); font-size: 13px; }
   .handle { cursor: grab; color: #98a2b3; user-select: none; width: 18px; font-size: 16px; letter-spacing: -3px; }
   tr.group.dragging { opacity: .4; }
@@ -100,6 +103,7 @@
         <button id="apply" class="primary">Применить в SportOrg</button>
       </div>
     </div>
+    <div id="apply-progress" hidden><div class="label"></div><div class="bar"><span></span></div></div>
   </section>
 
   <section>
@@ -208,6 +212,7 @@ function render() {
     $("capacity").value = view.rules.max_per_minute;
     $("clubs").checked = view.rules.separate_clubs;
   }
+  renderApply();
   renderGroups();
   renderTimeline();
   renderConflicts();
@@ -464,7 +469,37 @@ async function act(button, path, body, done) {
     toast(error.message);
   } finally {
     button.disabled = false;
-    if (path === "/api/apply") $("apply").disabled = !view.pending;
+    if (path === "/api/apply") $("apply").disabled = !view.pending || (view.apply && view.apply.running);
+  }
+}
+
+// Applying runs in the background in SportOrg; poll until every answer is in.
+let applyPoll = null;
+function followApply() {
+  if (applyPoll) return;
+  applyPoll = setInterval(async () => {
+    try { view = await api("/api/state"); } catch (error) { return; }
+    render();
+    if (!view.apply.running) {
+      clearInterval(applyPoll);
+      applyPoll = null;
+      const a = view.apply;
+      toast(a.failed ? `Применено ${a.done} из ${a.total}, ошибок ${a.failed}: ${a.errors.join("; ")}` : `Применено в SportOrg: ${a.done}`);
+    }
+  }, 500);
+}
+
+function renderApply() {
+  const a = view.apply || {};
+  const box = $("apply-progress");
+  if (a.running) {
+    const percent = a.total ? Math.round((a.done + a.failed) / a.total * 100) : 0;
+    box.hidden = false;
+    box.querySelector(".bar span").style.width = percent + "%";
+    box.querySelector(".label").textContent = `Применяю в SportOrg: ${a.done + a.failed} из ${a.total}`;
+    $("apply").disabled = true;
+  } else {
+    box.hidden = true;
   }
 }
 
@@ -487,7 +522,7 @@ $("by-course").onclick = (e) => { if (confirm("Разложить все гру�
 $("show-all").onclick = () => { selected = null; render(); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && selected) { selected = null; render(); } });
 $("draw").onclick = (e) => act(e.target, "/api/draw", {}, () => toast("Жеребьёвка выполнена. Проверьте и нажмите «Применить»."));
-$("apply").onclick = (e) => act(e.target, "/api/apply", {}, (v) => toast(v.applied.failed ? `Применено ${v.applied.applied}, ошибок ${v.applied.failed}` : `Применено в SportOrg: групп ${v.applied.groups}, стартовых времён ${v.applied.applied}`));
+$("apply").onclick = (e) => act(e.target, "/api/apply", {}, () => followApply());
 
 const tip = $("tip");
 $("timeline").addEventListener("mousemove", (event) => {
@@ -501,6 +536,7 @@ $("timeline").addEventListener("mousemove", (event) => {
 $("timeline").addEventListener("mouseleave", () => (tip.style.display = "none"));
 
 async function refresh() {
+  if (view && view.apply && view.apply.running) followApply();
   if (dragged || (document.activeElement && document.activeElement.tagName === "INPUT")) return;
   try { view = await api("/api/state"); render(); } catch (error) { toast("Нет связи с плагином: " + error.message); }
 }
