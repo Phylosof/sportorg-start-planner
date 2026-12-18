@@ -1,0 +1,129 @@
+from start_planner.planner import MINUTE
+from start_planner.state import PlannerState
+
+T10 = 10 * 60 * MINUTE
+
+
+def make_state(race, settings=None):
+    saved = []
+    state = PlannerState(saved.append)
+    state.load(race, settings or {})
+    return state, saved
+
+
+def test_without_corridors_all_groups_form_one_chain(example_race):
+    state, _ = make_state(example_race)
+    view = state.view()
+    assert [c["corridor"] for c in view["corridors"]] == [0]
+    groups = view["groups"]
+    assert groups[0]["is_first"] and groups[0]["first_start_str"] == "10:01:00"
+    assert all(g["auto"] for g in groups[1:])
+    for prev, nxt in zip(groups, groups[1:]):
+        assert nxt["first_start"] >= prev["last_start"] + prev["interval"]
+    assert view["pending"] > 0
+
+
+def ids_by_name(race):
+    return {g["name"]: g["id"] for g in race["groups"]}
+
+
+def corridor_layout(state):
+    return [(c["corridor"], [g for g in c["groups"]]) for c in state.view()["corridors"]]
+
+
+def test_layout_comes_from_sportorg_corridor_fields(example_race):
+    ids = ids_by_name(example_race)
+    for group in example_race["groups"]:
+        group["start_corridor"] = 1 if group["name"] in ("Ч49", "Ж50", "Ж49") else 2
+    order = {"Ч49": 1, "Ж50": 2, "Ж49": 3, "Ч35": 1, "Ч50": 2, "Ж35": 3}
+    for group in example_race["groups"]:
+        group["order_in_corridor"] = order[group["name"]]
+    state, _ = make_state(example_race)
+    assert corridor_layout(state) == [
+        (1, [ids["Ч49"], ids["Ж50"], ids["Ж49"]]),
+        (2, [ids["Ч35"], ids["Ч50"], ids["Ж35"]]),
+    ]
+    groups = {g["name"]: g for g in state.view()["groups"]}
+    assert groups["Ч49"]["is_first"] and not groups["Ч49"]["auto"]
+    assert groups["Ж50"]["auto"]
+    # Ч49: 36 starters from 10:01 every 2 min, so Ж50 follows at 11:13.
+    assert groups["Ж50"]["first_start_str"] == "11:13:00"
+    assert groups["Ж49"]["first_start_str"] == "11:43:00"
+
+
+def test_first_group_sets_corridor_start_and_others_follow(example_race):
+    ids = ids_by_name(example_race)
+    state, saved = make_state(example_race)
+    state.set_layout([{"corridor": 1, "groups": [ids["Ж35"], ids["Ч50"]]}])
+    state.set_group(ids["Ж35"], "11:00", "3")
+    groups = {g["name"]: g for g in state.view()["groups"]}
+    assert groups["Ж35"]["last_start_str"] == "11:45:00"
+    assert groups["Ч50"]["first_start_str"] == "11:48:00"
+    plan = saved[-1]["races"]["race-1"]
+    assert plan["corridor_starts"]["1"] == 11 * 60 * MINUTE
+    assert plan["layout"][ids["Ч50"]] == {"corridor": 1, "order": 2}
+
+
+def test_pin_and_unpin(example_race):
+    ids = ids_by_name(example_race)
+    state, _ = make_state(example_race)
+    state.set_layout([{"corridor": 1, "groups": [ids["Ж35"], ids["Ч50"]]}])
+    state.set_group(ids["Ж35"], "10:00", "2")
+    state.set_group(ids["Ч50"], "12:00", "2")
+    g = next(g for g in state.view()["groups"] if g["id"] == ids["Ч50"])
+    assert g["pinned"] and not g["auto"] and g["first_start_str"] == "12:00:00"
+    state.set_group(ids["Ч50"], "", "2")
+    g = next(g for g in state.view()["groups"] if g["id"] == ids["Ч50"])
+    assert g["auto"] and g["first_start_str"] == "10:32:00"
+
+
+def test_reordering_keeps_corridor_start(example_race):
+    ids = ids_by_name(example_race)
+    state, _ = make_state(example_race)
+    state.set_layout([{"corridor": 1, "groups": [ids["Ж35"], ids["Ч50"]]}])
+    state.set_group(ids["Ж35"], "09:30", "2")
+    state.set_layout([{"corridor": 1, "groups": [ids["Ч50"], ids["Ж35"]]}])
+    groups = {g["name"]: g for g in state.view()["groups"]}
+    assert groups["Ч50"]["first_start_str"] == "09:30:00"
+    assert groups["Ж35"]["first_start_str"] == "10:00:00"  # after 15 starters
+
+
+def test_draw_and_pending_updates(example_race):
+    for person in example_race["persons"]:
+        person["start_time"] = None
+    ids = ids_by_name(example_race)
+    state, _ = make_state(example_race)
+    state.set_rules({"earliest": "10:00", "min_course_gap": "2"})
+    state.set_layout([
+        {"corridor": 1, "groups": [ids["Ч49"], ids["Ж50"], ids["Ж49"]]},
+        {"corridor": 2, "groups": [ids["Ч50"], ids["Ж35"], ids["Ч35"]]},
+    ])
+    state.run_draw(seed=3)
+    view = state.view()
+    assert [c for c in view["conflicts"] if c["kind"] == "course"] == []
+    assert [c for c in view["conflicts"] if c["kind"] == "club"] == []
+    groups, persons = state.pending_updates()
+    assert len(persons) == len(example_race["persons"])
+    assert {g["start_corridor"] for g in groups} == {1, 2}
+    assert all(set(u) == set(example_race["persons"][0]) for u in persons)
+    state.mark_applied(groups + persons)
+    assert state.view()["pending"] == 0
+
+
+def test_person_update_moves_between_groups(example_race):
+    state, _ = make_state(example_race)
+    groups = {g["name"]: g["id"] for g in example_race["groups"]}
+    person = dict(example_race["persons"][0], group_id=groups["Ч35"])
+    state.apply_update("sportorg.person.update", {"operation": "updated", "entity": person})
+    assert person["id"] in state.orders[groups["Ч35"]]
+    assert person["id"] not in state.orders[groups["Ч49"]]
+    state.apply_update("sportorg.person.update", {"operation": "deleted", "entity": {"object": "Person", "id": person["id"]}})
+    assert person["id"] not in state.orders[groups["Ч35"]]
+
+
+def test_draw_survives_race_metadata_update(example_race):
+    state, _ = make_state(example_race)
+    state.run_draw(seed=1)
+    orders = {k: list(v) for k, v in state.orders.items()}
+    state.apply_update("sportorg.race.update", {"operation": "updated", "entity": example_race})
+    assert state.orders == orders

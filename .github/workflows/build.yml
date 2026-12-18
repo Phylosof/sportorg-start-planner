@@ -1,0 +1,53 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.8", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install pytest
+      - run: python -m pytest -q
+
+  windows-exe:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Python 3.8 keeps the executable working on Windows 7, like SportOrg's own builds.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.8"
+      - run: pip install "pyinstaller==5.13.2"
+      - run: python packaging/build.py
+      - name: Smoke test the executable
+        shell: pwsh
+        run: |
+          $init = '{"jsonrpc":"2.0","id":1,"method":"plugin.initialize","params":{"protocol_version":1,"settings":{"plugin":{}},"race":{"object":"Race","id":"r","persons":[],"groups":[],"courses":[],"organizations":[]}}}'
+          $out = $init | .\dist\sportorg-start-planner.exe
+          Write-Output $out
+          if (-not ($out -match 'phylosof.start_planner')) { throw "plugin did not answer plugin.initialize" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sportorg-start-planner-windows
+          path: dist/sportorg-start-planner.exe
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/sportorg-start-planner.exe

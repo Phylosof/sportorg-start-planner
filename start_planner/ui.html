@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Планировщик старта</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #fff; --ink: #1d2430; --muted: #667085; --line: #e3e6ec;
+    --accent: #2f6fde; --accent-ink: #fff; --bad: #d92d20; --bad-bg: #fde8e6; --warn: #b54708; --warn-bg: #fef0c7;
+    --ok: #067647; --ok-bg: #dcfae6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header .race { color: var(--muted); }
+  header .spacer { flex: 1; }
+  .chip { padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  .chip.warn { background: var(--warn-bg); color: var(--warn); }
+  main { padding: 16px 24px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  main > *, .grid2 > * { min-width: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  section h2 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
+  .field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .field input[type=text], .field input[type=number] { width: 96px; }
+  input[type=text], input[type=number] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+  input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); border-color: var(--accent); }
+  input.invalid { border-color: var(--bad); background: var(--bad-bg); }
+  label.check { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink); padding-bottom: 6px; }
+  .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+  button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; }
+  button:hover { background: #f0f2f5; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.primary:hover { filter: brightness(0.95); }
+  button:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 500; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.course td { background: #f9fafb; font-weight: 600; padding-top: 10px; }
+  tr.course td .sub { font-weight: 400; color: var(--muted); margin-left: 8px; }
+  tr.group { cursor: pointer; }
+  tr.group.selected td { background: #eef4ff; }
+  td input.time { width: 92px; font-variant-numeric: tabular-nums; }
+  td input.interval { width: 60px; text-align: right; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: 0; }
+  .timeline-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+  svg text { font: 11px system-ui, sans-serif; fill: var(--muted); }
+  svg .label { fill: var(--ink); font-size: 12px; }
+  svg .course-label { fill: var(--ink); font-weight: 600; font-size: 12px; }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+  ul.conflicts { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 260px; overflow: auto; }
+  ul.conflicts li { padding: 4px 8px; border-radius: 6px; background: var(--bad-bg); color: #7a271a; font-variant-numeric: tabular-nums; }
+  ul.conflicts li.club { background: var(--warn-bg); color: #7a2e0e; }
+  .empty { color: var(--muted); }
+  #tip { position: fixed; pointer-events: none; background: #1d2430; color: #fff; padding: 6px 9px; border-radius: 6px; font-size: 12px; display: none; z-index: 10; max-width: 320px; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1d2430; color: #fff; padding: 9px 16px; border-radius: 8px; display: none; z-index: 10; }
+  .changed { color: var(--accent); font-weight: 600; }
+  .hint { margin: -4px 0 12px; color: var(--muted); font-size: 13px; }
+  .handle { cursor: grab; color: #98a2b3; user-select: none; width: 18px; font-size: 16px; letter-spacing: -3px; }
+  tr.group.dragging { opacity: .4; }
+  tr.drop-before td { box-shadow: inset 0 3px 0 var(--accent); }
+  tr.drop-after td { box-shadow: inset 0 -3px 0 var(--accent); }
+  tr.course.drop-before td, tr.new-corridor.drop-before td { box-shadow: inset 0 -3px 0 var(--accent); }
+  tr.new-corridor td { color: var(--muted); text-align: center; border: 1px dashed var(--line); padding: 10px; }
+  td input.time.auto { color: var(--muted); font-style: italic; }
+  .delay { margin-left: 6px; font-size: 12px; color: var(--warn); background: var(--warn-bg); padding: 1px 6px; border-radius: 999px; }
+  .pin { color: var(--accent); margin-left: 4px; font-size: 12px; }
+  .unpin { border: none; background: none; padding: 0 4px; color: var(--muted); cursor: pointer; font-size: 15px; }
+  .unpin:hover { color: var(--bad); background: none; }
+  .list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .list-head h2 { margin: 0; }
+  .list-head button { padding: 4px 10px; font-size: 13px; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Планировщик старта</h1>
+  <span class="race" id="race"></span>
+  <span class="spacer"></span>
+  <span class="chip" id="conflict-chip"></span>
+  <span class="chip" id="pending-chip"></span>
+</header>
+<main>
+  <section>
+    <div class="toolbar">
+      <div class="field">Старт нового коридора<input type="text" id="earliest" placeholder="10:00:00"></div>
+      <div class="field">Зазор между группами одной дистанции, мин<input type="text" id="gap"></div>
+      <div class="field">Макс. стартующих в минуту (0 — без ограничения)<input type="number" min="0" id="capacity"></div>
+      <label class="check"><input type="checkbox" id="clubs"> Коллективы не подряд</label>
+      <div class="buttons">
+        <button id="draw" title="Перемешать участников внутри групп, разводя коллективы">Жеребьёвка</button>
+        <button id="apply" class="primary">Применить в SportOrg</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Группы по стартовым коридорам</h2>
+    <p class="hint">Перетаскивайте группы за ⋮⋮, чтобы менять порядок и коридор. Первый старт задаётся у первой группы коридора, следующие группы рассчитываются автоматически. Чтобы закрепить группу на своём времени, впишите его; × вернёт автоматический расчёт.</p>
+    <table>
+      <thead><tr>
+        <th></th><th>Группа</th><th>Дистанция</th><th class="num">Участников</th><th>Первый старт</th><th class="num">Интервал, мин</th>
+        <th>Последний старт</th><th class="num">Конфликты</th>
+      </tr></thead>
+      <tbody id="groups"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Шкала старта</h2>
+    <div class="timeline-wrap"><svg id="timeline"></svg></div>
+    <div class="legend">
+      <span>Полоса — окно старта группы, отметки — стартующие.</span>
+      <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="none" stroke="#d92d20" stroke-width="2"/></svg> слишком близко к другой группе этой дистанции</span>
+      <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="none" stroke="#b54708" stroke-width="2"/></svg> один коллектив подряд</span>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section>
+      <div class="list-head"><h2 id="list-title">Стартовый протокол</h2><button id="show-all" hidden>Показать все группы</button></div>
+      <div id="startlist"></div>
+    </section>
+    <section>
+      <h2>Конфликты</h2>
+      <ul class="conflicts" id="conflicts"></ul>
+    </section>
+  </div>
+</main>
+<div id="tip"></div>
+<div id="toast"></div>
+
+<script>
+const TOKEN = new URLSearchParams(location.search).get("token") || "";
+const MINUTE = 60000;
+const PALETTE = ["#2f6fde", "#e8590c", "#0ca678", "#ae3ec9", "#f59f00", "#1098ad", "#d6336c", "#5c940d", "#7048e8", "#c2255c", "#495057", "#a61e4d"];
+let view = null;
+let selected = null;
+
+const $ = (id) => document.getElementById(id);
+
+async function api(path, body) {
+  const options = body === undefined
+    ? { headers: { "X-Planner-Token": TOKEN } }
+    : { method: "POST", headers: { "Content-Type": "application/json", "X-Planner-Token": TOKEN }, body: JSON.stringify(body) };
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+function fmt(msec) {
+  if (msec === null || msec === undefined) return "";
+  const s = Math.floor((msec % 86400000) / 1000);
+  return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+function fmtInterval(msec) {
+  const s = Math.round(msec / 1000);
+  return s % 60 === 0 ? String(s / 60) : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function toast(text) {
+  const el = $("toast");
+  el.textContent = text;
+  el.style.display = "block";
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (el.style.display = "none"), 3500);
+}
+
+function colorOf(groupId) {
+  const index = view.groups.findIndex((g) => g.id === groupId);
+  return PALETTE[index % PALETTE.length];
+}
+
+function courseLabel(course) {
+  return course.name ? `Дистанция ${course.name}` : "Без дистанции";
+}
+
+function courseOf(group) {
+  return group.course_name ? `дист. ${group.course_name}` : "";
+}
+
+function render() {
+  $("race").textContent = (view.race.title || "") + (view.version ? "  ·  версия " + view.version : "");
+  const conflictCount = view.conflicts.length;
+  const chip = $("conflict-chip");
+  chip.className = "chip " + (conflictCount ? "bad" : "ok");
+  chip.textContent = conflictCount ? `Конфликтов: ${conflictCount}` : "Конфликтов нет";
+  const pending = $("pending-chip");
+  pending.className = "chip " + (view.pending ? "warn" : "ok");
+  pending.textContent = view.pending
+    ? `Не применено: ${[view.pending_groups ? view.pending_groups + " гр." : "", view.pending_persons ? view.pending_persons + " стартов" : ""].filter(Boolean).join(", ")}`
+    : "Всё применено";
+  $("apply").disabled = !view.pending;
+
+  if (document.activeElement.closest && !document.activeElement.closest(".toolbar")) {
+    $("earliest").value = fmt(view.rules.earliest);
+    $("gap").value = fmtInterval(view.rules.min_course_gap);
+    $("capacity").value = view.rules.max_per_minute;
+    $("clubs").checked = view.rules.separate_clubs;
+  }
+  renderGroups();
+  renderTimeline();
+  renderConflicts();
+  renderStartList();
+}
+
+function groupById(id) { return view.groups.find((g) => g.id === id); }
+
+function renderGroups() {
+  const body = $("groups");
+  body.innerHTML = "";
+  for (const corridor of view.corridors) {
+    const groups = corridor.groups.map(groupById);
+    const total = groups.reduce((n, g) => n + g.size, 0);
+    const row = body.insertRow();
+    row.className = "course";
+    row.dataset.corridor = corridor.corridor;
+    const cell = row.insertCell();
+    cell.colSpan = 8;
+    cell.innerHTML = `Коридор ${corridor.corridor}<span class="sub">${groups.length} гр., ${total} уч., старт ${corridor.start_str}${corridor.end_str ? " — последний " + corridor.end_str : ""}</span>`;
+    addDropTarget(row, () => ({ corridor: corridor.corridor, index: 0 }));
+    groups.forEach((g, index) => body.appendChild(groupRow(g, corridor, index)));
+  }
+  const tail = body.insertRow();
+  tail.className = "new-corridor";
+  const tailCell = tail.insertCell();
+  tailCell.colSpan = 8;
+  tailCell.textContent = "Перетащите группу сюда, чтобы открыть новый коридор";
+  const nextCorridor = Math.max(0, ...view.corridors.map((c) => c.corridor)) + 1;
+  addDropTarget(tail, () => ({ corridor: nextCorridor, index: 0 }));
+}
+
+function groupRow(g, corridor, index) {
+  const tr = document.createElement("tr");
+  tr.className = "group" + (g.id === selected ? " selected" : "");
+  tr.draggable = true;
+  tr.dataset.id = g.id;
+  const delayMin = Math.round((g.delay || 0) / MINUTE);
+  const startTitle = g.is_first ? "Старт коридора" : g.pinned ? "Закреплено. × — рассчитывать автоматически"
+    : "Рассчитано автоматически. Впишите время, чтобы закрепить" + (delayMin ? `. Сдвинуто на ${delayMin} мин, чтобы не пересекаться с той же дистанцией в другом коридоре` : "");
+  tr.innerHTML = `
+    <td class="handle" title="Перетащите">⋮⋮</td>
+    <td><span class="swatch" style="background:${colorOf(g.id)}"></span>${escapeHtml(g.name)}${g.changed ? ' <span class="changed" title="Коридор, порядок или интервал ещё не применены в SportOrg">●</span>' : ""}</td>
+    <td>${escapeHtml(g.course_name) || '<span class="empty">—</span>'}</td>
+    <td class="num">${g.size}</td>
+    <td><input class="time${g.auto ? " auto" : ""}" type="text" value="${g.first_start_str}" placeholder="чч:мм:сс" title="${startTitle}">${g.auto && delayMin ? `<span class="delay" title="${startTitle}">+${delayMin} мин</span>` : ""}${g.pinned ? '<span class="pin" title="Закреплено">📌</span><button class="unpin" title="Рассчитывать автоматически">×</button>' : ""}</td>
+    <td class="num"><input class="interval" type="text" value="${g.interval_str}"></td>
+    <td>${g.last_start_str || '<span class="empty">—</span>'}</td>
+    <td class="num">${g.conflicts ? `<span class="chip bad">${g.conflicts}</span>` : ""}</td>`;
+  tr.onclick = (event) => {
+    if (event.target.closest("input, button, .handle")) return;
+    selected = selected === g.id ? null : g.id;
+    render();
+  };
+  const [first, interval] = tr.querySelectorAll("input");
+  const commit = async (startValue) => {
+    try {
+      view = await api("/api/group", { id: g.id, first_start: startValue, interval: interval.value });
+      render();
+    } catch (error) {
+      first.classList.add("invalid");
+      interval.classList.add("invalid");
+      toast(error.message);
+    }
+  };
+  first.addEventListener("change", () => commit(first.value));
+  interval.addEventListener("change", () => {
+    // Auto groups keep following the chain when only the interval changes.
+    commit(g.auto ? "" : first.value);
+  });
+  for (const input of [first, interval]) {
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+  }
+  const unpin = tr.querySelector(".unpin");
+  if (unpin) unpin.onclick = () => commit("");
+
+  tr.addEventListener("dragstart", (event) => {
+    dragged = g.id;
+    tr.classList.add("dragging");
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", g.id);
+  });
+  tr.addEventListener("dragend", () => { dragged = null; tr.classList.remove("dragging"); clearDropMarks(); });
+  addDropTarget(tr, (event) => {
+    const box = tr.getBoundingClientRect();
+    const after = event.clientY > box.top + box.height / 2;
+    return { corridor: corridor.corridor, index: index + (after ? 1 : 0), after };
+  });
+  return tr;
+}
+
+let dragged = null;
+
+function clearDropMarks() {
+  document.querySelectorAll(".drop-before, .drop-after").forEach((el) => el.classList.remove("drop-before", "drop-after"));
+}
+
+function addDropTarget(row, place) {
+  row.addEventListener("dragover", (event) => {
+    if (!dragged) return;
+    event.preventDefault();
+    clearDropMarks();
+    row.classList.add(place(event).after ? "drop-after" : "drop-before");
+  });
+  row.addEventListener("dragleave", () => row.classList.remove("drop-before", "drop-after"));
+  row.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    clearDropMarks();
+    if (!dragged) return;
+    const target = place(event);
+    const layout = view.corridors.map((c) => ({ corridor: c.corridor, groups: c.groups.slice() }));
+    let index = target.index;
+    for (const c of layout) {
+      const at = c.groups.indexOf(dragged);
+      if (at >= 0) {
+        c.groups.splice(at, 1);
+        if (c.corridor === target.corridor && at < index) index -= 1;
+      }
+    }
+    let dest = layout.find((c) => c.corridor === target.corridor);
+    if (!dest) { dest = { corridor: target.corridor, groups: [] }; layout.push(dest); }
+    dest.groups.splice(index, 0, dragged);
+    dragged = null;
+    try {
+      view = await api("/api/layout", { corridors: layout.filter((c) => c.groups.length) });
+      render();
+    } catch (error) {
+      toast(error.message);
+    }
+  });
+}
+
+function renderTimeline() {
+  const svg = $("timeline");
+  const planned = view.starts;
+  if (!planned.length) {
+    svg.setAttribute("width", 600); svg.setAttribute("height", 40);
+    svg.innerHTML = `<text x="12" y="24">Задайте первый старт хотя бы одной группе.</text>`;
+    return;
+  }
+  const minT = Math.floor(Math.min(...planned.map((s) => s.t)) / MINUTE) * MINUTE - MINUTE;
+  const maxT = Math.ceil(Math.max(...planned.map((s) => s.t)) / MINUTE) * MINUTE + MINUTE;
+  const pxPerMin = 16, left = 150, rowH = 22, courseH = 26, loadH = 36, top = 22;
+  const x = (t) => left + (t - minT) / MINUTE * pxPerMin;
+  const width = x(maxT) + 20;
+
+  const badPersons = new Map();
+  for (const c of view.conflicts) for (const p of c.persons) {
+    if (c.kind === "course" || !badPersons.has(p)) badPersons.set(p, c.kind);
+  }
+
+  let y = top + loadH + 8;
+  const parts = [];
+  // Minute grid with a label every 5 minutes.
+  for (let t = minT; t <= maxT; t += MINUTE) {
+    const major = (t / MINUTE) % 5 === 0;
+    parts.push(`<line x1="${x(t)}" x2="${x(t)}" y1="${top - 4}" y2="__H__" stroke="${major ? "#d0d5dd" : "#f0f2f5"}"/>`);
+    if (major) parts.push(`<text x="${x(t)}" y="${top - 8}" text-anchor="middle">${fmt(t).slice(0, 5)}</text>`);
+  }
+  // Starters per minute.
+  const load = new Map();
+  for (const s of planned) { const m = Math.floor(s.t / MINUTE); load.set(m, (load.get(m) || 0) + 1); }
+  const maxLoad = Math.max(...load.values(), 1);
+  const cap = view.rules.max_per_minute;
+  parts.push(`<text class="label" x="8" y="${top + loadH / 2 + 4}">В минуту</text>`);
+  for (const [m, n] of load) {
+    const h = Math.max(3, n / maxLoad * (loadH - 6));
+    const over = cap > 0 && n > cap;
+    parts.push(`<rect x="${x(m * MINUTE) + 1}" y="${top + loadH - h}" width="${pxPerMin - 2}" height="${h}" rx="2" fill="${over ? "#d92d20" : "#98a2b3"}" data-tip="${fmt(m * MINUTE).slice(0, 5)} — стартуют ${n}"/>`);
+  }
+
+  for (const corridor of view.corridors) {
+    parts.push(`<text class="course-label" x="8" y="${y + 17}">Коридор ${corridor.corridor}</text>`);
+    parts.push(`<line x1="0" x2="${width}" y1="${y + 2}" y2="${y + 2}" stroke="#e3e6ec"/>`);
+    y += courseH;
+    for (const groupId of corridor.groups) {
+      const g = groupById(groupId);
+      const color = colorOf(g.id);
+      const dim = selected && selected !== g.id ? 0.3 : 1;
+      parts.push(`<text class="label" x="20" y="${y + 15}" opacity="${dim}">${escapeHtml(g.name)}<tspan dx="6" class="sub" fill="#98a2b3">${escapeHtml(courseOf(g))}</tspan></text>`);
+      if (g.first_start !== null && g.size) {
+        parts.push(`<rect x="${x(g.first_start) - 3}" y="${y + 5}" width="${x(g.last_start) - x(g.first_start) + 6}" height="${rowH - 10}" rx="6" fill="${color}" opacity="${0.18 * dim}"/>`);
+        for (const s of planned.filter((item) => item.g === g.id)) {
+          const bad = badPersons.get(s.p);
+          const tip = `${fmt(s.t)} · ${escapeHtml(g.name)} · ${escapeHtml(s.name)}${s.club ? " (" + escapeHtml(s.club) + ")" : ""}`;
+          parts.push(`<rect x="${x(s.t) - 2}" y="${y + 4}" width="4" height="${rowH - 8}" rx="1.5" fill="${color}" opacity="${dim}" data-tip="${tip}"/>`);
+          if (bad) parts.push(`<circle cx="${x(s.t)}" cy="${y + rowH / 2}" r="7" fill="none" stroke="${bad === "course" ? "#d92d20" : "#b54708"}" stroke-width="2" data-tip="${tip}"/>`);
+        }
+      } else {
+        parts.push(`<text x="${left}" y="${y + 15}">первый старт не задан</text>`);
+      }
+      y += rowH;
+    }
+    y += 6;
+  }
+  const height = y + 8;
+  svg.setAttribute("width", width);
+  svg.setAttribute("height", height);
+  svg.innerHTML = parts.join("").replaceAll("__H__", height);
+}
+
+function personName(id) {
+  const s = view.starts.find((item) => item.p === id);
+  return s ? s.name : "";
+}
+
+function groupName(id) {
+  const g = view.groups.find((item) => item.id === id);
+  return g ? g.name : "";
+}
+
+function renderConflicts() {
+  const list = $("conflicts");
+  list.innerHTML = "";
+  if (!view.conflicts.length) { list.innerHTML = '<li class="empty" style="background:none">Нет конфликтов</li>'; return; }
+  const courseName = (key) => { const c = view.courses.find((item) => item.key === key); return c ? courseLabel(c) : ""; };
+  for (const c of view.conflicts) {
+    const li = document.createElement("li");
+    if (c.kind === "course") {
+      const gap = (c.t2 - c.t) / MINUTE;
+      li.textContent = `${fmt(c.t)} — ${courseName(c.course_key)}: ${c.groups.map(groupName).join(" и ")} ` +
+        (gap === 0 ? "стартуют в одну минуту" : `стартуют с зазором ${fmtInterval(c.t2 - c.t)} мин`);
+    } else if (c.kind === "club") {
+      li.className = "club";
+      li.textContent = `${fmt(c.t)} — ${courseName(c.course_key)}: один коллектив подряд (${c.persons.map(personName).join(", ")})`;
+    } else {
+      li.textContent = `${fmt(c.t).slice(0, 5)} — стартуют ${c.persons.length}, больше допустимого`;
+    }
+    list.appendChild(li);
+  }
+}
+
+function renderStartList() {
+  const box = $("startlist");
+  const starts = view.starts.filter((s) => !selected || s.g === selected).slice().sort((a, b) => a.t - b.t);
+  $("list-title").textContent = selected ? `Стартовый протокол: ${groupName(selected)}` : "Стартовый протокол (нажмите на группу, чтобы отфильтровать)";
+  $("show-all").hidden = !selected;
+  if (!starts.length) { box.innerHTML = '<p class="empty">Пока нечего показать.</p>'; return; }
+  const rows = starts.map((s) => `<tr><td class="num">${fmt(s.t)}</td><td>${escapeHtml(groupName(s.g))}</td><td class="num">${s.bib || ""}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.club)}</td><td>${s.changed ? '<span class="changed" title="Ещё не применено в SportOrg">●</span>' : ""}</td></tr>`).join("");
+  box.innerHTML = `<div style="max-height:420px;overflow:auto"><table><thead><tr><th class="num">Старт</th><th>Группа</th><th class="num">Номер</th><th>Участник</th><th>Коллектив</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+
+async function act(button, path, body, done) {
+  button.disabled = true;
+  try {
+    view = await api(path, body);
+    render();
+    if (done) done(view);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    if (path === "/api/apply") $("apply").disabled = !view.pending;
+  }
+}
+
+async function saveRules(event) {
+  try {
+    view = await api("/api/rules", {
+      earliest: $("earliest").value, min_course_gap: $("gap").value,
+      max_per_minute: Number($("capacity").value || 0), separate_clubs: $("clubs").checked,
+    });
+    event.target.classList.remove("invalid");
+    render();
+  } catch (error) {
+    event.target.classList.add("invalid");
+    toast(error.message);
+  }
+}
+
+for (const id of ["earliest", "gap", "capacity", "clubs"]) $(id).addEventListener("change", saveRules);
+$("show-all").onclick = () => { selected = null; render(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && selected) { selected = null; render(); } });
+$("draw").onclick = (e) => act(e.target, "/api/draw", {}, () => toast("Жеребьёвка выполнена. Проверьте и нажмите «Применить»."));
+$("apply").onclick = (e) => act(e.target, "/api/apply", {}, (v) => toast(v.applied.failed ? `Применено ${v.applied.applied}, ошибок ${v.applied.failed}` : `Применено в SportOrg: групп ${v.applied.groups}, стартовых времён ${v.applied.applied}`));
+
+const tip = $("tip");
+$("timeline").addEventListener("mousemove", (event) => {
+  const text = event.target.getAttribute && event.target.getAttribute("data-tip");
+  if (!text) { tip.style.display = "none"; return; }
+  tip.textContent = text;
+  tip.style.display = "block";
+  tip.style.left = event.clientX + 12 + "px";
+  tip.style.top = event.clientY + 12 + "px";
+});
+$("timeline").addEventListener("mouseleave", () => (tip.style.display = "none"));
+
+async function refresh() {
+  if (dragged || (document.activeElement && document.activeElement.tagName === "INPUT")) return;
+  try { view = await api("/api/state"); render(); } catch (error) { toast("Нет связи с плагином: " + error.message); }
+}
+refresh();
+// Pick up edits made in SportOrg while the page is open.
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
