@@ -17,22 +17,25 @@
 
 План групп сохраняется в настройках SportOrg отдельно для каждого соревнования.
 
-## Требования
+## Установка: готовый .exe (Python не нужен)
 
-- SportOrg с поддержкой плагинов (в основном проекте sportorg/pysport есть с 1.8).
-- Python 3.8 или новее. Сторонние библиотеки не нужны.
-
-## Установка
-
-1. Распакуйте архив в любую папку, например `C:\SportOrg\plugins\sportorg-start-planner`.
-2. В SportOrg откройте **Опции → Plugins**.
-3. Нажмите **Add** и заполните строку:
-   - **Executable**: путь к `python.exe`, например `C:\Python38\python.exe`;
-   - **Arguments**: путь к файлу плагина, например
-     `C:\SportOrg\plugins\sportorg-start-planner\start_planner\__main__.py`
-     (если в пути есть пробелы, возьмите его в кавычки);
+1. Скачайте `sportorg-start-planner.exe` со страницы **Releases** этого репозитория
+   и положите в любую папку, например `C:\SportOrg\plugins\`.
+2. В SportOrg откройте **Опции → Plugins**, нажмите **Add**:
+   - **Executable**: путь к `sportorg-start-planner.exe`;
+   - **Arguments**: оставьте пустым;
    - отметьте **Включить**.
-4. Нажмите **OK**. В меню **Plugins** появится пункт **Start planner → Планировщик старта**.
+3. Нажмите **OK** и перезапустите SportOrg. В меню **Plugins** появится **Start planner → Планировщик старта**.
+
+Файл не подписан, поэтому Windows SmartScreen или антивирус могут предупредить при первом запуске.
+
+## Установка из исходников (нужен Python 3.8+)
+
+1. Распакуйте архив с исходниками в любую папку.
+2. В **Опции → Plugins → Add** укажите:
+   - **Executable**: путь к `python.exe`;
+   - **Arguments**: путь к `start_planner\__main__.py` (если в пути есть пробелы, возьмите его в кавычки);
+   - отметьте **Включить**.
 
 ## Работа
 
@@ -52,5 +55,8 @@
 ```
 uv run --with pytest python -m pytest
 ```
+
+Сборка .exe: `python packaging/build.py` (на Windows, с `pip install pyinstaller==5.13.2`).
+GitHub Actions собирает .exe на каждый push, а при теге `v*` прикладывает его к релизу.
 
 Протокол плагинов SportOrg описан в `docs/plugin-protocol.md` репозитория sportorg/pysport.
