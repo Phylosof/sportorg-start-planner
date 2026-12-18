@@ -142,7 +142,24 @@ class PlannerState:
         layout = self._race_plan()["layout"].get(group_id)
         if layout is not None:
             return int(layout["corridor"])
-        return int(self.groups[group_id].get("start_corridor") or 0)
+        own = int(self.groups[group_id].get("start_corridor") or 0)
+        if own or self._has_sportorg_corridors():
+            return own
+        return self._course_corridor(group_id)
+
+    def _has_sportorg_corridors(self) -> bool:
+        """Whether corridors were set up in SportOrg; if not, groups default
+        to one corridor per course."""
+        return any(int(g.get("start_corridor") or 0) for g in self.groups.values())
+
+    def _course_corridor(self, group_id: str) -> int:
+        """Corridor numbered by the course's position in the race, as
+        SportOrg's own "guess corridors" does; groups without a course get 0."""
+        course_id = self.groups[group_id].get("course_id")
+        for index, course_id_in_race in enumerate(self.courses, start=1):
+            if course_id_in_race == course_id:
+                return index
+        return 0
 
     def _order_of(self, group_id: str) -> int:
         layout = self._race_plan()["layout"].get(group_id)
@@ -279,6 +296,21 @@ class PlannerState:
             for corridor, ids in self._layout():
                 if ids and before.get(corridor) != ids[0] and corridor in starts:
                     plan["corridor_starts"].setdefault(str(corridor), starts[corridor])
+            self._persist()
+
+    def layout_by_course(self) -> None:
+        """Put every group into its course's corridor, ordered by name."""
+        with self._lock:
+            plan = self._race_plan()
+            corridors: Dict[int, List[str]] = {}
+            for group_id in self.groups:
+                corridors.setdefault(self._course_corridor(group_id), []).append(group_id)
+            for corridor, ids in corridors.items():
+                ids.sort(key=lambda g: str(self.groups[g].get("name", "")))
+                for order, group_id in enumerate(ids, start=1):
+                    plan["layout"][group_id] = {"corridor": corridor, "order": order}
+                    if order == 1:
+                        plan["groups"].get(group_id, {}).pop("pinned", None)
             self._persist()
 
     def set_rules(self, values: Dict[str, Any]) -> None:

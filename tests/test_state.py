@@ -11,18 +11,6 @@ def make_state(race, settings=None):
     return state, saved
 
 
-def test_without_corridors_all_groups_form_one_chain(example_race):
-    state, _ = make_state(example_race)
-    view = state.view()
-    assert [c["corridor"] for c in view["corridors"]] == [0]
-    groups = view["groups"]
-    assert groups[0]["is_first"] and groups[0]["first_start_str"] == "10:01:00"
-    assert all(g["auto"] for g in groups[1:])
-    for prev, nxt in zip(groups, groups[1:]):
-        assert nxt["first_start"] >= prev["last_start"] + prev["interval"]
-    assert view["pending"] > 0
-
-
 def ids_by_name(race):
     return {g["name"]: g["id"] for g in race["groups"]}
 
@@ -54,20 +42,20 @@ def test_layout_comes_from_sportorg_corridor_fields(example_race):
 def test_first_group_sets_corridor_start_and_others_follow(example_race):
     ids = ids_by_name(example_race)
     state, saved = make_state(example_race)
-    state.set_layout([{"corridor": 1, "groups": [ids["Ж35"], ids["Ч50"]]}])
+    state.set_layout([{"corridor": 9, "groups": [ids["Ж35"], ids["Ч50"]]}])
     state.set_group(ids["Ж35"], "11:00", "3")
     groups = {g["name"]: g for g in state.view()["groups"]}
     assert groups["Ж35"]["last_start_str"] == "11:45:00"
     assert groups["Ч50"]["first_start_str"] == "11:48:00"
     plan = saved[-1]["races"]["race-1"]
-    assert plan["corridor_starts"]["1"] == 11 * 60 * MINUTE
-    assert plan["layout"][ids["Ч50"]] == {"corridor": 1, "order": 2}
+    assert plan["corridor_starts"]["9"] == 11 * 60 * MINUTE
+    assert plan["layout"][ids["Ч50"]] == {"corridor": 9, "order": 2}
 
 
 def test_pin_and_unpin(example_race):
     ids = ids_by_name(example_race)
     state, _ = make_state(example_race)
-    state.set_layout([{"corridor": 1, "groups": [ids["Ж35"], ids["Ч50"]]}])
+    state.set_layout([{"corridor": 9, "groups": [ids["Ж35"], ids["Ч50"]]}])
     state.set_group(ids["Ж35"], "10:00", "2")
     state.set_group(ids["Ч50"], "12:00", "2")
     g = next(g for g in state.view()["groups"] if g["id"] == ids["Ч50"])
@@ -80,9 +68,9 @@ def test_pin_and_unpin(example_race):
 def test_reordering_keeps_corridor_start(example_race):
     ids = ids_by_name(example_race)
     state, _ = make_state(example_race)
-    state.set_layout([{"corridor": 1, "groups": [ids["Ж35"], ids["Ч50"]]}])
+    state.set_layout([{"corridor": 9, "groups": [ids["Ж35"], ids["Ч50"]]}])
     state.set_group(ids["Ж35"], "09:30", "2")
-    state.set_layout([{"corridor": 1, "groups": [ids["Ч50"], ids["Ж35"]]}])
+    state.set_layout([{"corridor": 9, "groups": [ids["Ч50"], ids["Ж35"]]}])
     groups = {g["name"]: g for g in state.view()["groups"]}
     assert groups["Ч50"]["first_start_str"] == "09:30:00"
     assert groups["Ж35"]["first_start_str"] == "10:00:00"  # after 15 starters
@@ -127,3 +115,28 @@ def test_draw_survives_race_metadata_update(example_race):
     orders = {k: list(v) for k, v in state.orders.items()}
     state.apply_update("sportorg.race.update", {"operation": "updated", "entity": example_race})
     assert state.orders == orders
+
+
+def test_without_sportorg_corridors_each_course_gets_a_corridor(example_race):
+    state, _ = make_state(example_race)
+    view = state.view()
+    names = {g["id"]: g["name"] for g in view["groups"]}
+    layout = [(c["corridor"], sorted(names[g] for g in c["groups"])) for c in view["corridors"]]
+    assert layout == [(1, ["Ч35", "Ч49"]), (2, ["Ж49", "Ж50"]), (3, ["Ж35", "Ч50"])]
+    groups, _ = state.pending_updates()
+    assert {g["name"]: g["start_corridor"] for g in groups}["Ж50"] == 2
+
+
+def test_sportorg_corridors_win_over_course_default(example_race):
+    for group in example_race["groups"]:
+        group["start_corridor"] = 5 if group["name"] == "Ч49" else 0
+    state, _ = make_state(example_race)
+    assert [c["corridor"] for c in state.view()["corridors"]] == [0, 5]
+
+
+def test_layout_by_course_button(example_race):
+    for group in example_race["groups"]:
+        group["start_corridor"] = 7
+    state, _ = make_state(example_race)
+    state.layout_by_course()
+    assert [c["corridor"] for c in state.view()["corridors"]] == [1, 2, 3]

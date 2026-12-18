@@ -54,6 +54,8 @@ class PlannerServer:
             self.state.set_group(
                 str(body["id"]), str(body.get("first_start", "")), str(body["interval"])
             )
+        elif path == "/api/layout-by-course":
+            self.state.layout_by_course()
         elif path == "/api/rules":
             self.state.set_rules(body)
         elif path == "/api/layout":
