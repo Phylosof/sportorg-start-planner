@@ -177,7 +177,7 @@ function toast(text) {
   el.textContent = text;
   el.style.display = "block";
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (el.style.display = "none"), 3500);
+  toast.timer = setTimeout(() => (el.style.display = "none"), Math.max(3500, text.length * 60));
 }
 
 function colorOf(groupId) {
@@ -484,7 +484,7 @@ function followApply() {
       clearInterval(applyPoll);
       applyPoll = null;
       const a = view.apply;
-      toast(a.failed ? `Применено ${a.done} из ${a.total}, ошибок ${a.failed}: ${a.errors.join("; ")}` : `Применено в SportOrg: ${a.done}`);
+      toast((a.failed ? `Применено ${a.done} из ${a.total}, ошибок ${a.failed}: ${a.errors.join("; ")}` : `Применено в SportOrg: ${a.done}`) + ". Если в SportOrg ничего не изменилось, сохраните и переоткройте файл соревнования.");
     }
   }, 500);
 }
