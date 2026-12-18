@@ -18,11 +18,9 @@ jobs:
         python-version: ["3.8", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      - run: pip install pytest
-      - run: python -m pytest -q
+      # uv provides Python 3.8, which setup-python no longer ships for new Ubuntu images.
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --no-project --python ${{ matrix.python-version }} --with pytest python -m pytest -q
 
   windows-exe:
     needs: test
