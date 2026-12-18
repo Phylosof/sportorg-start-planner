@@ -23,7 +23,7 @@ for message in (
     process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
     process.stdin.flush()
     answer = json.loads(process.stdout.readline())
-    print(answer)
+    print(json.dumps(answer))  # ASCII-only: the CI console is cp1252
     assert answer["id"] == message["id"] and "result" in answer, answer
 
 assert answer["result"]["items"][0]["label"] == "Планировщик старта"
