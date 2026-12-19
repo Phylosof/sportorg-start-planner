@@ -455,9 +455,14 @@ function renderStartList() {
   const starts = view.starts.filter((s) => !selected || s.g === selected).slice().sort((a, b) => a.t - b.t);
   $("list-title").textContent = selected ? `Стартовый протокол: ${groupName(selected)}` : "Стартовый протокол (нажмите на группу, чтобы отфильтровать)";
   $("show-all").hidden = !selected;
+  const scroller = box.querySelector(".scroll");
+  const scrollTop = scroller && box.dataset.filter === String(selected) ? scroller.scrollTop : 0;
+  box.dataset.filter = String(selected);
   if (!starts.length) { box.innerHTML = '<p class="empty">Пока нечего показать.</p>'; return; }
   const rows = starts.map((s) => `<tr><td class="num">${fmt(s.t)}</td><td>${escapeHtml(groupName(s.g))}</td><td class="num">${s.bib || ""}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.club)}</td><td>${s.changed ? '<span class="changed" title="Ещё не применено в SportOrg">●</span>' : ""}</td></tr>`).join("");
-  box.innerHTML = `<div style="max-height:420px;overflow:auto"><table><thead><tr><th class="num">Старт</th><th>Группа</th><th class="num">Номер</th><th>Участник</th><th>Коллектив</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  box.innerHTML = `<div class="scroll" style="max-height:420px;overflow:auto"><table><thead><tr><th class="num">Старт</th><th>Группа</th><th class="num">Номер</th><th>Участник</th><th>Коллектив</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  // The page refreshes every few seconds; keep the reader where they were.
+  box.querySelector(".scroll").scrollTop = scrollTop;
 }
 
 function escapeHtml(text) {
@@ -540,10 +545,18 @@ $("timeline").addEventListener("mousemove", (event) => {
 });
 $("timeline").addEventListener("mouseleave", () => (tip.style.display = "none"));
 
+let lastStateText = "";
 async function refresh() {
   if (view && view.apply && view.apply.running) followApply();
   if (dragged || (document.activeElement && document.activeElement.tagName === "INPUT")) return;
-  try { view = await api("/api/state"); render(); } catch (error) { toast("Нет связи с плагином: " + error.message); }
+  try {
+    const text = JSON.stringify(await api("/api/state"));
+    // Redraw only when something changed, so scrolling and selection survive.
+    if (text === lastStateText) return;
+    lastStateText = text;
+    view = JSON.parse(text);
+    render();
+  } catch (error) { toast("Нет связи с плагином: " + error.message); }
 }
 refresh();
 // Pick up edits made in SportOrg while the page is open.
