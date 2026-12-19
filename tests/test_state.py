@@ -33,10 +33,71 @@ def test_layout_comes_from_sportorg_corridor_fields(example_race):
     ]
     groups = {g["name"]: g for g in state.view()["groups"]}
     assert groups["Ч49"]["is_first"] and not groups["Ч49"]["auto"]
+    # Groups placed in SportOrg keep their SportOrg starts, shown as pinned.
+    assert groups["Ж50"]["pinned"] and not groups["Ж50"]["auto"]
+    assert groups["Ж50"]["first_start"] == min(
+        p["start_time"] for p in example_race["persons"] if p["group_id"] == ids["Ж50"]
+    )
+    # Unpinning lets it follow Ч49: 36 starters from 10:01 every 2 min.
+    state.set_group(ids["Ж50"], "", "2")
+    groups = {g["name"]: g for g in state.view()["groups"]}
     assert groups["Ж50"]["auto"]
-    # Ч49: 36 starters from 10:01 every 2 min, so Ж50 follows at 11:13.
     assert groups["Ж50"]["first_start_str"] == "11:13:00"
-    assert groups["Ж49"]["first_start_str"] == "11:43:00"
+
+
+def apply_all(state):
+    groups, persons = state.pending_updates()
+    state.mark_applied(groups + persons)
+    state.on_applied()
+
+
+def shifted_race(state, minutes):
+    race = dict(state.race)
+    race["groups"] = list(state.groups.values())
+    race["persons"] = [
+        dict(p, start_time=p["start_time"] + minutes * MINUTE) for p in state.persons.values()
+    ]
+    return race
+
+
+def test_changes_made_in_sportorg_after_apply_win(example_race):
+    ids = ids_by_name(example_race)
+    state, saved = make_state(example_race)
+    state.set_group(ids["Ч35"], "10:00", "2")  # first group of corridor 1
+    apply_all(state)
+    plan = saved[-1]["races"]["race-1"]
+    assert plan["corridor_starts"] == {} and plan["groups"] == {}
+    before = {g["id"]: g["first_start"] for g in state.view()["groups"]}
+
+    # The whole start is shifted by a minute in SportOrg, then reloaded.
+    race = shifted_race(state, 1)
+    state, _ = make_state(race, saved[-1])
+    view = state.view()
+    assert view["pending"] == 0
+    assert {g["id"]: g["first_start"] for g in view["groups"]} == {
+        k: v + MINUTE for k, v in before.items()
+    }
+    auto = {g["name"]: g["auto"] for g in view["groups"]}
+    assert auto["Ч49"] and auto["Ж50"] and auto["Ч50"]
+
+    # The same works for updates arriving while the plugin runs.
+    for person in shifted_race(state, 1)["persons"]:
+        state.apply_update("sportorg.person.update", {"operation": "updated", "entity": person})
+    assert state.view()["pending"] == 0
+
+    # An edit moves the automatic groups of the corridor with it.
+    state.set_group(ids["Ч35"], "09:00", "2")
+    groups = {g["name"]: g for g in state.view()["groups"]}
+    assert groups["Ч35"]["first_start_str"] == "09:00:00"
+    assert groups["Ч49"]["auto"]
+
+
+def test_edits_saved_by_old_versions_are_dropped(example_race):
+    ids = ids_by_name(example_race)
+    old = {"races": {"race-1": {"groups": {}, "layout": {}, "corridor_starts": {"1": 8 * 60 * MINUTE}}}}
+    state, _ = make_state(example_race, old)
+    first = next(g for g in state.view()["groups"] if g["id"] == ids["Ч35"])
+    assert first["first_start_str"] != "08:00:00"
 
 
 def test_first_group_sets_corridor_start_and_others_follow(example_race):

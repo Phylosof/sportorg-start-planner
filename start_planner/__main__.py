@@ -190,7 +190,14 @@ class StartPlannerPlugin:
                     self.progress["done"] += 1
             with self._progress_lock:
                 answered = self.progress["done"] + self.progress["failed"]
-                if answered >= self.progress["total"]:
+                finished = answered >= self.progress["total"] and self.progress["running"]
+                clean = finished and not self.progress["failed"]
+            if clean:
+                # SportOrg now holds the plan, so later changes made there
+                # must show up instead of being hidden by stored edits.
+                self.state.on_applied()
+            if finished:
+                with self._progress_lock:
                     self.progress["running"] = False
 
         return on_answer

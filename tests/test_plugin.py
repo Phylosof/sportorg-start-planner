@@ -78,7 +78,9 @@ def test_open_edit_and_apply_through_web_ui(example_race):
         assert state["pending"] == 0
         sent = [m for m in host.sent if m.get("method") in ("sportorg.person.update", "sportorg.group.update")]
         assert len(sent) == apply["total"]
-        assert any(m.get("method") == "sportorg.settings.update" for m in host.sent)
+        saved = [m for m in host.sent if m.get("method") == "sportorg.settings.update"]
+        plan = saved[-1]["params"]["settings"]["races"][example_race["id"]]
+        assert plan["corridor_starts"] == {} and plan["groups"] == {}
     finally:
         plugin.server.stop()
 

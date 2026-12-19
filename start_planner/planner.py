@@ -361,6 +361,7 @@ def schedule_corridors(
     pinned: Dict[str, int],
     rules: Rules,
     delays: Optional[Dict[str, int]] = None,
+    data_pins: Optional[Dict[str, int]] = None,
 ) -> Dict[str, bool]:
     """Set ``first_start`` of every group laid out in start corridors.
 
@@ -374,6 +375,10 @@ def schedule_corridors(
     Returns, for each group, whether its start was computed automatically.
     ``delays`` receives, for automatic groups, how far the rules pushed the
     group past the end of the previous one.
+
+    ``data_pins`` holds the start each group already has in SportOrg; an
+    automatic group whose computed start differs from it keeps that start
+    instead and counts as pinned, so the plan reproduces SportOrg's data.
     """
     auto: Dict[str, bool] = {}
     placed: List[GroupPlan] = []
@@ -405,7 +410,11 @@ def schedule_corridors(
         group = corridors[best][cursors[best]]
         start = suggest_first_start(group, placed, rules, chain[best])
         group.first_start = chain[best] if start is None else start
-        if delays is not None:
+        data_start = (data_pins or {}).get(group.group_id)
+        if data_start is not None and data_start != group.first_start:
+            group.first_start = data_start
+            auto[group.group_id] = False
+        elif delays is not None:
             delays[group.group_id] = group.first_start - chain[best]
         placed.append(group)
         chain[best] = _end_of(group)

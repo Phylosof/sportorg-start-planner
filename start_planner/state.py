@@ -21,6 +21,10 @@ from start_planner.planner import (
 
 NO_COURSE_PREFIX = "group:"
 DEFAULT_EARLIEST = 10 * 60 * MINUTE
+# Plans saved before 0.3.5 kept every edit forever, so they hid later changes
+# made in SportOrg; such edits are dropped once when a race is loaded.
+EDITS_VERSION = 2
+EDIT_KEYS = ("groups", "layout", "corridor_starts")
 
 
 class PlannerState:
@@ -28,6 +32,10 @@ class PlannerState:
 
     The stdio loop feeds entity updates in; the web UI reads views and
     edits the plan. ``save_settings`` persists plugin settings in SportOrg.
+
+    SportOrg's data is the source of truth: the plan stores only edits made
+    in the planner that are not applied yet, and drops them once SportOrg
+    holds the same starts.
     """
 
     def __init__(self, save_settings: Callable[[Dict[str, Any]], None]) -> None:
@@ -41,6 +49,9 @@ class PlannerState:
         self.organizations: Dict[str, Dict[str, Any]] = {}
         self.orders: Dict[str, List[str]] = {}
         self._delays: Dict[str, int] = {}
+        # A draw reorders starters before their times change in SportOrg;
+        # until it is applied, orders must not follow SportOrg's start times.
+        self._draw_pending = False
 
     # Snapshot handling
 
@@ -48,12 +59,20 @@ class PlannerState:
         with self._lock:
             self.settings = copy.deepcopy(settings) if settings else {}
             self._load_race(race)
+            plan = self._race_plan()
+            if plan.get("edits_version") != EDITS_VERSION:
+                for key in EDIT_KEYS:
+                    plan[key] = {}
+                # Saved with the next edit; SportOrg is not ready for requests
+                # before it has the answer to initialize.
+                plan["edits_version"] = EDITS_VERSION
 
     def _load_race(self, race: Dict[str, Any]) -> None:
         if str((race or {}).get("id", "")) != self.race_id:
             # Draw orders belong to one race; keep them across full reloads of
             # the same race so a metadata edit does not undo an unapplied draw.
             self.orders = {}
+            self._draw_pending = False
         self.race = race or {}
         self.persons = _index(self.race.get("persons", []))
         self.groups = _index(self.race.get("groups", []))
@@ -90,8 +109,10 @@ class PlannerState:
             self._sync_orders()
 
     def _sync_orders(self) -> None:
-        """Keep each group's start order in step with its current members:
-        drop people who left, append newcomers ordered by their start time."""
+        """Keep each group's start order in step with its current members.
+
+        Without an unapplied draw the order is SportOrg's start order. After a
+        draw, people who left are dropped and newcomers appended by start."""
         members: Dict[str, List[Dict[str, Any]]] = {}
         for person in self.persons.values():
             group_id = person.get("group_id")
@@ -103,6 +124,10 @@ class PlannerState:
                 del self.orders[group_id]
 
         for group_id, people in members.items():
+            if not self._draw_pending:
+                people.sort(key=_start_sort_key)
+                self.orders[group_id] = [p["id"] for p in people]
+                continue
             current = [p for p in self.orders.get(group_id, []) if p in self.persons]
             current = [p for p in current if self.persons[p].get("group_id") == group_id]
             known = set(current)
@@ -189,6 +214,8 @@ class PlannerState:
         stored = self._race_plan()["corridor_starts"].get(str(corridor))
         if stored is not None:
             return int(stored)
+        if group_ids and self._start_times(group_ids[0]):
+            return self._start_times(group_ids[0])[0]
         times = [t for g in group_ids for t in self._start_times(g)]
         return min(times) if times else self.earliest()
 
@@ -226,11 +253,20 @@ class PlannerState:
                 plans.append(plan)
                 by_id[group_id] = plan
             corridors.append((corridor, plans))
+        edits = self._race_plan()["groups"]
         pinned = {
             group_id: int(stored["pinned"])
-            for group_id, stored in self._race_plan()["groups"].items()
+            for group_id, stored in edits.items()
             if stored.get("pinned") is not None and group_id in by_id
         }
+        # Groups already placed in SportOrg (they have an order in their
+        # corridor) keep the start they have there until it is edited here.
+        data_pins = {}
+        for group_id in by_id:
+            times = self._start_times(group_id)
+            placed = int(self.groups[group_id].get("order_in_corridor") or 0) > 0
+            if placed and "pinned" not in edits.get(group_id, {}) and times:
+                data_pins[group_id] = times[0]
         self._delays = {}
         auto = schedule_corridors(
             [plans for _, plans in corridors],
@@ -238,11 +274,39 @@ class PlannerState:
             pinned,
             self.rules(),
             self._delays,
+            data_pins,
         )
-        return corridors, auto, pinned
+        return corridors, auto
+
+    def _materialize(self) -> None:
+        """Turn the starts derived from SportOrg into explicit edits, so an
+        edit moves the automatic groups that follow instead of leaving them
+        where SportOrg has them."""
+        plan = self._race_plan()
+        corridors, auto = self._compute()
+        for corridor, plans in corridors:
+            if plans:
+                plan["corridor_starts"].setdefault(str(corridor), plans[0].first_start)
+            for index, group_plan in enumerate(plans):
+                stored = plan["groups"].setdefault(group_plan.group_id, {})
+                stored.setdefault("interval", group_plan.interval)
+                if index > 0 and "pinned" not in stored:
+                    stored["pinned"] = None if auto[group_plan.group_id] else group_plan.first_start
+
+    def on_applied(self) -> None:
+        """Forget the edits once SportOrg holds everything they planned."""
+        with self._lock:
+            groups, persons = self.pending_updates()
+            if groups or persons:
+                return
+            plan = self._race_plan()
+            for key in EDIT_KEYS:
+                plan[key] = {}
+            self._draw_pending = False
+            self._persist()
 
     def group_plans(self) -> List[GroupPlan]:
-        corridors, _, _ = self._compute()
+        corridors, _ = self._compute()
         return [plan for _, plans in corridors for plan in plans]
 
     def _persist(self) -> None:
@@ -259,6 +323,7 @@ class PlannerState:
         with self._lock:
             if group_id not in self.groups:
                 raise KeyError("Unknown group")
+            self._materialize()
             plan = self._race_plan()
             stored = plan["groups"].setdefault(group_id, {})
             stored["interval"] = parse_interval(interval)
@@ -277,6 +342,7 @@ class PlannerState:
     def set_layout(self, corridors: List[Dict[str, Any]]) -> None:
         """Store a new corridor/order layout, as produced by drag and drop."""
         with self._lock:
+            self._materialize()
             plan = self._race_plan()
             before = {c: ids[0] if ids else None for c, ids in self._layout()}
             starts = {c: self._corridor_start(c, ids) for c, ids in self._layout()}
@@ -288,10 +354,7 @@ class PlannerState:
                     if group_id not in self.groups:
                         raise KeyError("Unknown group")
                     plan["layout"][group_id] = {"corridor": corridor, "order": order}
-                    # A group that becomes first takes the corridor start, so
-                    # its own pin no longer applies.
-                    if order == 1:
-                        plan["groups"].get(group_id, {}).pop("pinned", None)
+                    _place_pin(plan, group_id, order)
             # Keep each corridor starting where it did when its head changes.
             for corridor, ids in self._layout():
                 if ids and before.get(corridor) != ids[0] and corridor in starts:
@@ -301,6 +364,7 @@ class PlannerState:
     def layout_by_course(self) -> None:
         """Put every group into its course's corridor, ordered by name."""
         with self._lock:
+            self._materialize()
             plan = self._race_plan()
             corridors: Dict[int, List[str]] = {}
             for group_id in self.groups:
@@ -309,12 +373,12 @@ class PlannerState:
                 ids.sort(key=lambda g: str(self.groups[g].get("name", "")))
                 for order, group_id in enumerate(ids, start=1):
                     plan["layout"][group_id] = {"corridor": corridor, "order": order}
-                    if order == 1:
-                        plan["groups"].get(group_id, {}).pop("pinned", None)
+                    _place_pin(plan, group_id, order)
             self._persist()
 
     def set_rules(self, values: Dict[str, Any]) -> None:
         with self._lock:
+            self._materialize()
             rules = self.settings.setdefault("rules", {})
             if "min_course_gap" in values:
                 rules["min_course_gap"] = parse_interval(str(values["min_course_gap"]))
@@ -328,6 +392,8 @@ class PlannerState:
 
     def run_draw(self, seed: Optional[int] = None) -> None:
         with self._lock:
+            self._materialize()
+            self._draw_pending = True
             club_of = self._club_of()
             orders = draw(self.group_plans(), club_of, random.Random(seed))
             self.orders.update(orders)
@@ -379,7 +445,7 @@ class PlannerState:
 
     def view(self) -> Dict[str, Any]:
         with self._lock:
-            corridors, auto, pinned = self._compute()
+            corridors, auto = self._compute()
             plans = [plan for _, plans in corridors for plan in plans]
             rules = self.rules()
             conflicts = find_conflicts(plans, rules, self._club_of())
@@ -447,7 +513,7 @@ class PlannerState:
                         "corridor": corridor,
                         "is_first": index == 0,
                         "auto": auto.get(plan.group_id, False),
-                        "pinned": plan.group_id in pinned and index > 0,
+                        "pinned": index > 0 and not auto.get(plan.group_id, False),
                         "size": plan.size,
                         "first_start": plan.first_start,
                         "interval": plan.interval,
@@ -482,6 +548,16 @@ class PlannerState:
     def _club_name(self, person: Dict[str, Any]) -> str:
         org = self.organizations.get(str(person.get("organization_id") or ""))
         return str(org.get("name", "")) if org else ""
+
+
+def _place_pin(plan: Dict[str, Any], group_id: str, order: int) -> None:
+    """A group that becomes first takes the corridor start, so its own pin no
+    longer applies; a former first group moved down follows the one before."""
+    stored = plan["groups"].setdefault(group_id, {})
+    if order == 1:
+        stored.pop("pinned", None)
+    else:
+        stored.setdefault("pinned", None)
 
 
 def _index(items: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
