@@ -248,7 +248,9 @@ function renderGroups() {
 function groupRow(g, corridor, index) {
   const tr = document.createElement("tr");
   tr.className = "group" + (g.id === selected ? " selected" : "");
-  tr.draggable = true;
+  // Only the handle starts a drag: Firefox does not let you place the cursor
+  // inside an input that sits in a draggable row.
+  tr.draggable = false;
   tr.dataset.id = g.id;
   const delayMin = Math.round((g.delay || 0) / MINUTE);
   const startTitle = g.is_first ? "Старт коридора" : g.pinned ? "Закреплено. × — рассчитывать автоматически"
@@ -295,7 +297,10 @@ function groupRow(g, corridor, index) {
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", g.id);
   });
-  tr.addEventListener("dragend", () => { dragged = null; tr.classList.remove("dragging"); clearDropMarks(); });
+  tr.addEventListener("dragend", () => { dragged = null; tr.draggable = false; tr.classList.remove("dragging"); clearDropMarks(); });
+  const handle = tr.querySelector(".handle");
+  handle.addEventListener("mousedown", () => { tr.draggable = true; });
+  handle.addEventListener("mouseup", () => { if (!dragged) tr.draggable = false; });
   addDropTarget(tr, (event) => {
     const box = tr.getBoundingClientRect();
     const after = event.clientY > box.top + box.height / 2;
