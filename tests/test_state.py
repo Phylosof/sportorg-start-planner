@@ -140,3 +140,16 @@ def test_layout_by_course_button(example_race):
     state, _ = make_state(example_race)
     state.layout_by_course()
     assert [c["corridor"] for c in state.view()["corridors"]] == [1, 2, 3]
+
+
+def test_midnight_start_is_not_reported_as_pending(example_race):
+    state, _ = make_state(example_race)
+    state.set_group(state.view()["groups"][0]["id"], "00:00", "2")
+    groups, persons = state.pending_updates()
+    for entity in persons:
+        if entity["start_time"] == 0:
+            entity["start_time"] = None  # how SportOrg reports a 00:00:00 start
+    state.mark_applied(groups + persons)
+    view = state.view()
+    assert view["starts"][0]["t"] == 0
+    assert view["pending"] == 0

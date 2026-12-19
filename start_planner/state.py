@@ -363,7 +363,7 @@ class PlannerState:
             for plan in self.group_plans():
                 for person_id, time in zip(plan.person_ids, plan.start_times()):
                     person = self.persons[person_id]
-                    if person.get("start_time") != time:
+                    if _start_of(person) != time:
                         entity = copy.deepcopy(person)
                         entity["start_time"] = time
                         persons.append(entity)
@@ -393,7 +393,7 @@ class PlannerState:
             for plan in plans:
                 for person_id, time in zip(plan.person_ids, plan.start_times()):
                     person = self.persons[person_id]
-                    changed = person.get("start_time") != time
+                    changed = _start_of(person) != time
                     pending_persons += int(changed)
                     starts.append(
                         {
@@ -486,6 +486,12 @@ class PlannerState:
 
 def _index(items: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     return {str(item["id"]): item for item in items if isinstance(item, dict) and "id" in item}
+
+
+def _start_of(person: Dict[str, Any]) -> int:
+    """SportOrg sends a 00:00:00 start as null and cannot store 0 from a
+    plugin either, so both mean the same start here."""
+    return int(person.get("start_time") or 0)
 
 
 def _start_sort_key(person: Dict[str, Any]):
