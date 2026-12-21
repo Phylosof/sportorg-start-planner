@@ -58,6 +58,13 @@ class PlannerServer:
             self.state.set_group(
                 str(body["id"]), str(body.get("first_start", "")), str(body["interval"])
             )
+        elif path == "/api/move":
+            time = body.get("time")
+            self.state.move_person(
+                str(body["person"]),
+                None if time is None else int(time),
+                str(body["swap"]) if body.get("swap") else None,
+            )
         elif path == "/api/reset":
             self.state.reset_edits()
         elif path == "/api/layout-by-course":

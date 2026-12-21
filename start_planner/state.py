@@ -24,7 +24,7 @@ DEFAULT_EARLIEST = 10 * 60 * MINUTE
 # Plans saved before 0.3.5 kept every edit forever, so they hid later changes
 # made in SportOrg; such edits are dropped once when a race is loaded.
 EDITS_VERSION = 2
-EDIT_KEYS = ("groups", "layout", "corridor_starts")
+EDIT_KEYS = ("groups", "layout", "corridor_starts", "persons")
 
 
 class PlannerState:
@@ -206,15 +206,18 @@ class PlannerState:
         diffs = [b - a for a, b in zip(times, times[1:]) if b > a]
         return int(statistics.median(diffs)) if diffs else 2 * MINUTE
 
-    def _kept_times(self, group_id: str) -> Optional[List[int]]:
+    def _kept_times(self, group_id: str) -> Optional[Dict[str, int]]:
         """SportOrg's starts of a group, if they can be shown unchanged: every
         member has one, no draw reorders them and the interval is not edited."""
         if self._draw_pending or self._interval_of(group_id) != self._data_interval(group_id):
             return None
-        times = self._start_times(group_id)
-        if not times or len(times) != len(self.orders.get(group_id, [])):
-            return None
-        return times
+        kept = {}
+        for person_id in self.orders.get(group_id, []):
+            start = self.persons[person_id].get("start_time")
+            if not start:
+                return None
+            kept[person_id] = int(start)
+        return kept or None
 
     def _start_times(self, group_id: str) -> List[int]:
         return sorted(
@@ -263,6 +266,11 @@ class PlannerState:
                     interval=self._interval_of(group_id),
                     person_ids=list(self.orders.get(group_id, [])),
                     kept_times=self._kept_times(group_id),
+                    overrides={
+                        p: int(t)
+                        for p, t in self._race_plan()["persons"].items()
+                        if self.persons.get(p, {}).get("group_id") == group_id
+                    },
                 )
                 plans.append(plan)
                 by_id[group_id] = plan
@@ -346,6 +354,10 @@ class PlannerState:
                 raise KeyError("Unknown group")
             self._materialize()
             plan = self._race_plan()
+            # The group's starts are laid out anew, so hand-moved starts of
+            # its people no longer fit.
+            for person_id in self.orders.get(group_id, []):
+                plan["persons"].pop(person_id, None)
             stored = plan["groups"].setdefault(group_id, {})
             stored["interval"] = parse_interval(interval)
             start = parse_time(first_start)
@@ -411,9 +423,37 @@ class PlannerState:
                 self._race_plan()["earliest"] = parse_time(str(values["earliest"]))
             self._persist()
 
+    def move_person(self, person_id: str, time: Optional[int] = None, swap_with: Optional[str] = None) -> None:
+        """Set one person's start by hand, or swap starts with another person."""
+        with self._lock:
+            if person_id not in self.persons or (swap_with and swap_with not in self.persons):
+                raise KeyError("Unknown person")
+            self._materialize()
+            current = self._current_starts()
+            if person_id not in current:
+                raise ValueError("The person has no group")
+            moved = self._race_plan()["persons"]
+            if swap_with:
+                if swap_with not in current:
+                    raise ValueError("The person has no group")
+                moved[person_id], moved[swap_with] = current[swap_with], current[person_id]
+            elif time is None:
+                raise ValueError("Start time is required")
+            else:
+                moved[person_id] = int(time)
+            self._persist()
+
+    def _current_starts(self) -> Dict[str, int]:
+        return {
+            person_id: time
+            for plan in self.group_plans()
+            for person_id, time in zip(plan.person_ids, plan.start_times())
+        }
+
     def run_draw(self, seed: Optional[int] = None) -> None:
         with self._lock:
             self._materialize()
+            self._race_plan()["persons"] = {}
             self._draw_pending = True
             club_of = self._club_of()
             orders = draw(self.group_plans(), club_of, random.Random(seed))
@@ -491,6 +531,7 @@ class PlannerState:
                             "club": self._club_name(person),
                             "bib": person.get("bib") or 0,
                             "changed": changed,
+                            "moved": person_id in plan.overrides,
                         }
                     )
             pending_groups = sum(1 for g in self.groups if self._group_changed(g))

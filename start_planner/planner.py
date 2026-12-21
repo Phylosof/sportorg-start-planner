@@ -22,14 +22,20 @@ class GroupPlan:
     first_start: Optional[int] = None
     interval: int = 2 * MINUTE
     person_ids: List[str] = field(default_factory=list)
-    # Starts the group already has in SportOrg, in person order. They are used
+    # Starts the group already has in SportOrg, by person. They are used
     # as they are while the group starts where SportOrg has it, so uneven gaps
     # made in SportOrg are not "corrected" into a planned change.
-    kept_times: Optional[List[int]] = None
+    kept_times: Optional[Dict[str, int]] = None
+    # Starts set for single people by hand (dragged on the start grid).
+    overrides: Dict[str, int] = field(default_factory=dict)
 
     def _kept(self) -> bool:
         kept = self.kept_times
-        return bool(kept) and len(kept) == self.size and self.first_start == kept[0]
+        return (
+            bool(kept)
+            and all(p in kept for p in self.person_ids)
+            and self.first_start == min(kept.values())
+        )
 
     @property
     def size(self) -> int:
@@ -43,15 +49,17 @@ class GroupPlan:
         if self.first_start is None:
             return []
         if self._kept():
-            return list(self.kept_times)
-        return [self.first_start + i * self.interval for i in range(self.size)]
+            times = [self.kept_times[p] for p in self.person_ids]
+        else:
+            times = [self.first_start + i * self.interval for i in range(self.size)]
+        if self.overrides:
+            times = [self.overrides.get(p, t) for p, t in zip(self.person_ids, times)]
+        return times
 
     def last_start(self) -> Optional[int]:
         if self.first_start is None or not self.person_ids:
             return None
-        if self._kept():
-            return max(self.kept_times)
-        return self.first_start + (self.size - 1) * self.interval
+        return max(self.start_times())
 
 
 @dataclass
@@ -251,6 +259,7 @@ def suggest_first_start(
             group.interval,
             group.person_ids,
             group.kept_times,
+            group.overrides,
         )
         if _fits(trial.start_times(), same_course, load, rules):
             return candidate

@@ -248,3 +248,27 @@ def test_uneven_sportorg_starts_are_not_pending(example_race):
     state.set_group(ids["Ж35"], "", "3")
     times = sorted(s["t"] for s in state.view()["starts"] if s["g"] == ids["Ж35"])
     assert {b - a for a, b in zip(times, times[1:])} == {3 * MINUTE}
+
+
+def test_move_and_swap_people_on_the_grid(example_race):
+    ids = ids_by_name(example_race)
+    state, saved = make_state(example_race)
+    starts = {s["p"]: s["t"] for s in state.view()["starts"]}
+    group = [s["p"] for s in state.view()["starts"] if s["g"] == ids["Ж35"]]
+    a, b = group[0], group[1]
+    state.move_person(a, swap_with=b)
+    after = {s["p"]: s for s in state.view()["starts"]}
+    assert after[a]["t"] == starts[b] and after[b]["t"] == starts[a]
+    assert after[a]["moved"] and after[a]["changed"]
+    state.move_person(a, time=15 * 60 * MINUTE)
+    assert {s["p"]: s["t"] for s in state.view()["starts"]}[a] == 15 * 60 * MINUTE
+    group_view = next(g for g in state.view()["groups"] if g["id"] == ids["Ж35"])
+    assert group_view["last_start"] == 15 * 60 * MINUTE
+    assert saved[-1]["races"]["race-1"]["persons"][a] == 15 * 60 * MINUTE
+    # Applying makes SportOrg hold the moved starts; nothing stays pending.
+    groups, persons = state.pending_updates()
+    state.mark_applied(groups + persons)
+    state.on_applied()
+    view = state.view()
+    assert view["pending"] == 0
+    assert {s["p"]: s["t"] for s in view["starts"]}[a] == 15 * 60 * MINUTE
