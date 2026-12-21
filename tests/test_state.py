@@ -272,3 +272,9 @@ def test_move_and_swap_people_on_the_grid(example_race):
     view = state.view()
     assert view["pending"] == 0
     assert {s["p"]: s["t"] for s in view["starts"]}[a] == 15 * 60 * MINUTE
+
+
+def test_plan_saved_by_0_3_8_loads(example_race):
+    old = {"races": {"race-1": {"groups": {}, "layout": {}, "corridor_starts": {}, "edits_version": 2}}}
+    state, _ = make_state(example_race, old)
+    assert state.view()["starts"]

@@ -144,7 +144,7 @@ class PlannerState:
     def _race_plan(self) -> Dict[str, Any]:
         races = self.settings.setdefault("races", {})
         plan = races.setdefault(self.race_id, {})
-        for key in ("groups", "layout", "corridor_starts"):
+        for key in EDIT_KEYS:
             plan.setdefault(key, {})
         return plan
 
