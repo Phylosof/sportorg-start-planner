@@ -100,6 +100,7 @@
       <div class="buttons">
         <button id="by-course" title="Разложить все группы по коридорам по дистанциям: одна дистанция — один коридор">По дистанциям</button>
         <button id="draw" title="Перемешать участников внутри групп, разводя коллективы">Жеребьёвка</button>
+        <button id="reset" title="Забыть все неприменённые правки и жеребьёвку и показать то, что сейчас в SportOrg">Сбросить правки</button>
         <button id="apply" class="primary">Применить в SportOrg</button>
       </div>
     </div>
@@ -528,6 +529,7 @@ async function saveRules(event) {
 }
 
 for (const id of ["earliest", "gap", "capacity", "clubs"]) $(id).addEventListener("change", saveRules);
+$("reset").onclick = (e) => { if (confirm("Сбросить все неприменённые правки и показать данные из SportOrg?")) act(e.target, "/api/reset", {}); };
 $("by-course").onclick = (e) => { if (confirm("Разложить все группы по коридорам по дистанциям? Текущая раскладка будет заменена.")) act(e.target, "/api/layout-by-course", {}); };
 $("show-all").onclick = () => { selected = null; render(); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && selected) { selected = null; render(); } });

@@ -297,12 +297,19 @@ class PlannerState:
         """Forget the edits once SportOrg holds everything they planned."""
         with self._lock:
             groups, persons = self.pending_updates()
-            if groups or persons:
-                return
+            if not groups and not persons:
+                self.reset_edits()
+
+    def reset_edits(self) -> None:
+        """Drop every unapplied edit and draw, showing SportOrg's data again.
+        The rules (gap, capacity, clubs) stay as they are."""
+        with self._lock:
             plan = self._race_plan()
             for key in EDIT_KEYS:
                 plan[key] = {}
+            plan.pop("earliest", None)
             self._draw_pending = False
+            self._sync_orders()
             self._persist()
 
     def group_plans(self) -> List[GroupPlan]:

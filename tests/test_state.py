@@ -214,3 +214,18 @@ def test_midnight_start_is_not_reported_as_pending(example_race):
     view = state.view()
     assert view["starts"][0]["t"] == 0
     assert view["pending"] == 0
+
+
+def test_reset_edits_shows_sportorg_data_again(example_race):
+    ids = ids_by_name(example_race)
+    state, saved = make_state(example_race)
+    before = state.view()
+    state.set_group(ids["Ч35"], "08:00", "3")
+    state.run_draw(seed=2)
+    assert state.view()["pending"] > 0
+    state.reset_edits()
+    after = state.view()
+    assert after["pending"] == before["pending"]
+    assert after["starts"] == before["starts"]
+    plan = saved[-1]["races"]["race-1"]
+    assert plan["corridor_starts"] == {} and plan["groups"] == {}
