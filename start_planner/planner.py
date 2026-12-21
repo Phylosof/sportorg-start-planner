@@ -22,6 +22,14 @@ class GroupPlan:
     first_start: Optional[int] = None
     interval: int = 2 * MINUTE
     person_ids: List[str] = field(default_factory=list)
+    # Starts the group already has in SportOrg, in person order. They are used
+    # as they are while the group starts where SportOrg has it, so uneven gaps
+    # made in SportOrg are not "corrected" into a planned change.
+    kept_times: Optional[List[int]] = None
+
+    def _kept(self) -> bool:
+        kept = self.kept_times
+        return bool(kept) and len(kept) == self.size and self.first_start == kept[0]
 
     @property
     def size(self) -> int:
@@ -34,11 +42,15 @@ class GroupPlan:
     def start_times(self) -> List[int]:
         if self.first_start is None:
             return []
+        if self._kept():
+            return list(self.kept_times)
         return [self.first_start + i * self.interval for i in range(self.size)]
 
     def last_start(self) -> Optional[int]:
         if self.first_start is None or not self.person_ids:
             return None
+        if self._kept():
+            return max(self.kept_times)
         return self.first_start + (self.size - 1) * self.interval
 
 
@@ -238,6 +250,7 @@ def suggest_first_start(
             candidate,
             group.interval,
             group.person_ids,
+            group.kept_times,
         )
         if _fits(trial.start_times(), same_course, load, rules):
             return candidate
@@ -424,4 +437,5 @@ def schedule_corridors(
 def _end_of(group: GroupPlan) -> int:
     """When the next group of the same corridor may start at the earliest."""
     assert group.first_start is not None
-    return group.first_start + group.size * group.interval
+    last = group.last_start()
+    return group.first_start if last is None else last + group.interval

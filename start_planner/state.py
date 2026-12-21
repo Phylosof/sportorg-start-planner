@@ -196,12 +196,25 @@ class PlannerState:
         stored = self._race_plan()["groups"].get(group_id, {})
         if stored.get("interval"):
             return int(stored["interval"])
+        return self._data_interval(group_id)
+
+    def _data_interval(self, group_id: str) -> int:
         group = self.groups[group_id]
         if group.get("start_interval"):
             return int(group["start_interval"])
         times = self._start_times(group_id)
         diffs = [b - a for a, b in zip(times, times[1:]) if b > a]
         return int(statistics.median(diffs)) if diffs else 2 * MINUTE
+
+    def _kept_times(self, group_id: str) -> Optional[List[int]]:
+        """SportOrg's starts of a group, if they can be shown unchanged: every
+        member has one, no draw reorders them and the interval is not edited."""
+        if self._draw_pending or self._interval_of(group_id) != self._data_interval(group_id):
+            return None
+        times = self._start_times(group_id)
+        if not times or len(times) != len(self.orders.get(group_id, [])):
+            return None
+        return times
 
     def _start_times(self, group_id: str) -> List[int]:
         return sorted(
@@ -249,6 +262,7 @@ class PlannerState:
                     first_start=None,
                     interval=self._interval_of(group_id),
                     person_ids=list(self.orders.get(group_id, [])),
+                    kept_times=self._kept_times(group_id),
                 )
                 plans.append(plan)
                 by_id[group_id] = plan

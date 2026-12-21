@@ -38,11 +38,12 @@ def test_layout_comes_from_sportorg_corridor_fields(example_race):
     assert groups["Ж50"]["first_start"] == min(
         p["start_time"] for p in example_race["persons"] if p["group_id"] == ids["Ж50"]
     )
-    # Unpinning lets it follow Ч49: 36 starters from 10:01 every 2 min.
+    # Unpinning lets it follow Ч49's last start in SportOrg.
     state.set_group(ids["Ж50"], "", "2")
     groups = {g["name"]: g for g in state.view()["groups"]}
     assert groups["Ж50"]["auto"]
-    assert groups["Ж50"]["first_start_str"] == "11:13:00"
+    last = max(p["start_time"] for p in example_race["persons"] if p["group_id"] == ids["Ч49"])
+    assert groups["Ж50"]["first_start"] == last + 2 * MINUTE
 
 
 def apply_all(state):
@@ -229,3 +230,21 @@ def test_reset_edits_shows_sportorg_data_again(example_race):
     assert after["starts"] == before["starts"]
     plan = saved[-1]["races"]["race-1"]
     assert plan["corridor_starts"] == {} and plan["groups"] == {}
+
+
+def test_uneven_sportorg_starts_are_not_pending(example_race):
+    ids = ids_by_name(example_race)
+    for group in example_race["groups"]:
+        group["order_in_corridor"] = 1
+    # A gap and a doubled minute made by hand in SportOrg.
+    members = [p for p in example_race["persons"] if p["group_id"] == ids["Ж35"]]
+    members.sort(key=lambda p: p["start_time"])
+    for person in members[5:]:
+        person["start_time"] += 4 * MINUTE
+    members[2]["start_time"] = members[1]["start_time"]
+    state, _ = make_state(example_race)
+    assert state.view()["pending_persons"] == 0
+    # A planner edit of the group lays its starts out evenly again.
+    state.set_group(ids["Ж35"], "", "3")
+    times = sorted(s["t"] for s in state.view()["starts"] if s["g"] == ids["Ж35"])
+    assert {b - a for a, b in zip(times, times[1:])} == {3 * MINUTE}
