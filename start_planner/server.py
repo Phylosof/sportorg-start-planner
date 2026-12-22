@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
+from start_planner.i18n import DEFAULT_LANGUAGE, translate
 from start_planner.state import PlannerState
 
 UI_PATH = Path(__file__).with_name("ui.html")
@@ -25,6 +26,8 @@ class PlannerServer:
         # Any page in the user's browser can reach localhost, so every API call
         # must carry this per-run token taken from the URL we open.
         self.token = secrets.token_urlsafe(16)
+        # Page language, set from SportOrg's interface language.
+        self.language = DEFAULT_LANGUAGE
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -121,7 +124,8 @@ def _make_handler(server: PlannerServer):
                 self._send(403, b"Forbidden", "text/plain")
                 return
             if path == "/":
-                self._send(200, UI_PATH.read_bytes(), "text/html; charset=utf-8")
+                page = translate(UI_PATH.read_text(encoding="utf-8"), server.language)
+                self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             elif path == "/api/state":
                 self._send_json(200, server.handle_api(path, {}))
             else:

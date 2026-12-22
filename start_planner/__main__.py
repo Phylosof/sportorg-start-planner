@@ -15,6 +15,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from start_planner import __version__
+from start_planner.i18n import language_of
 from start_planner.server import PlannerServer
 from start_planner.state import PlannerState
 
@@ -66,6 +67,8 @@ class StartPlannerPlugin:
         if method == "plugin.initialize":
             settings = params.get("settings") or {}
             plugin_settings = settings.get("plugin") if isinstance(settings, dict) else {}
+            if isinstance(settings, dict) and settings.get("language"):
+                self.server.language = language_of(str(settings["language"]))
             self.state.load(params.get("race") or {}, plugin_settings or {})
             self.write_result(
                 request_id,
@@ -87,6 +90,8 @@ class StartPlannerPlugin:
 
         if method == "plugin.menu.get":
             labels = _labels(str(params.get("language", "")))
+            if params.get("language"):
+                self.server.language = language_of(str(params["language"]))
             self.write_result(
                 request_id,
                 {
