@@ -115,13 +115,94 @@ UK: List[Tuple[str, str]] = [
     ("Нет связи с плагином: ", "Немає зв'язку з плагіном: "),
 ]
 
-TABLES = {"uk": UK}
+_EN_TARGETS = [
+    '<html lang="en">',
+    "Start planner",
+    "Start of a new corridor",
+    "Gap between groups of one course, min",
+    "Max starters per minute (0 = no limit)",
+    "Keep clubs apart",
+    "Put every group into its course's corridor: one course, one corridor",
+    ">By course<",
+    "Shuffle starters inside groups, keeping clubs apart",
+    ">Draw<",
+    "Forget all unapplied edits and the draw and show what SportOrg has now",
+    "Reset edits",
+    "Apply to SportOrg",
+    "Groups by start corridor",
+    "If SportOrg has no corridors, each course gets its own corridor. Drag groups by ⋮⋮ to change order and "
+    "corridor. The first group of a corridor sets its start; the next groups are calculated automatically. "
+    "To pin a group to a time, type it in; × returns it to automatic.",
+    '<th>Group</th><th>Course</th><th class="num">Starters</th><th>First start</th><th class="num">Interval, min</th>',
+    '<th>Last start</th><th class="num">Conflicts</th>',
+    "Start timeline",
+    "Bar: the group's start window; ticks: starters.",
+    "too close to another group of this course",
+    "same club in a row",
+    "<h2>Start grid</h2>",
+    "Minutes in rows, corridors in columns. Drag a starter to another minute of their corridor to move their "
+    "start, or onto another starter to swap them. Starts moved by hand are in italics, unapplied ones are marked ●, "
+    "conflicts are red.",
+    "Start list (click a group to filter)",
+    "Start list",
+    "Show all groups",
+    "<h2>Conflicts</h2>",
+    '`Course ${course.name}` : "No course"',
+    "`course ${group.course_name}`",
+    '"  ·  version "',
+    '`Conflicts: ${conflictCount}` : "No conflicts"',
+    "`Not applied: ${",
+    'view.pending_groups + " groups"',
+    'view.pending_persons + " starts"',
+    '"All applied"',
+    '`Corridor ${corridor.corridor}<span class="sub">${groups.length} groups, ${total} starters, start '
+    '${corridor.start_str}${corridor.end_str ? " — last "',
+    "Drag a group here to open a new corridor",
+    '"Corridor start"',
+    '"Pinned. × to calculate automatically"',
+    '"Calculated automatically. Type a time to pin it"',
+    "`. Moved by ${delayMin} min to keep clear of the same course in another corridor`",
+    'title="Drag"',
+    "Corridor, order or interval not applied to SportOrg yet",
+    'placeholder="hh:mm:ss"',
+    "+${delayMin} min</span>",
+    'title="Pinned"',
+    'title="Calculate automatically"',
+    "Set the first start of at least one group.",
+    ">Per minute</text>",
+    '— ${n} start"',
+    ">Corridor ${corridor.corridor}</text>",
+    "first start not set",
+    "Nothing to show yet.",
+    '<th class="time">Time</th>',
+    '"No corridor"',
+    "A starter can only start in their group's corridor.",
+    "No conflicts",
+    '.join(" and ")',
+    '"start in the same minute"',
+    "`start ${fmtInterval(c.t2 - c.t)} min apart`",
+    "— ${c.persons.length} start, more than allowed`",
+    '<th class="num">Start</th><th>Group</th><th class="num">Bib</th><th>Starter</th><th>Club</th>',
+    "Not applied to SportOrg yet",
+    '`Applied ${a.done} of ${a.total}, errors ${a.failed}: ${a.errors.join("; ")}` : `Applied to SportOrg: ${a.done}`',
+    "If nothing changed in SportOrg, save and reopen the race file.",
+    "`Applying to SportOrg: ${a.done + a.failed} of ${a.total}`",
+    "Reset all unapplied edits and show the data from SportOrg?",
+    "Put every group into its course's corridor? The current layout will be replaced.",
+    "Draw done. Check it and press “Apply”.",
+    "No connection to the plugin: ",
+]
+assert len(_EN_TARGETS) == len(UK)
+EN: List[Tuple[str, str]] = [(source, target) for (source, _), target in zip(UK, _EN_TARGETS)]
+
+TABLES = {"uk": UK, "en": EN}
+LANGUAGES = ("uk", "ru", "en")
 
 
 def language_of(sportorg_language: str) -> str:
     """Page language for SportOrg's interface language (e.g. "ru_RU")."""
     code = (sportorg_language or "")[:2].lower()
-    return code if code == "ru" or code in TABLES else DEFAULT_LANGUAGE
+    return code if code in LANGUAGES else DEFAULT_LANGUAGE
 
 
 def translate(page: str, language: str) -> str:

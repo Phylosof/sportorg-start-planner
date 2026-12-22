@@ -6,8 +6,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+from urllib.parse import parse_qs
 
-from start_planner.i18n import DEFAULT_LANGUAGE, translate
+from start_planner.i18n import DEFAULT_LANGUAGE, LANGUAGES, translate
 from start_planner.state import PlannerState
 
 UI_PATH = Path(__file__).with_name("ui.html")
@@ -124,7 +125,12 @@ def _make_handler(server: PlannerServer):
                 self._send(403, b"Forbidden", "text/plain")
                 return
             if path == "/":
-                page = translate(UI_PATH.read_text(encoding="utf-8"), server.language)
+                # ?lang= picks the page language by hand; else SportOrg's.
+                query = parse_qs(self.path.partition("?")[2])
+                language = (query.get("lang") or [server.language])[0]
+                if language not in LANGUAGES:
+                    language = server.language
+                page = translate(UI_PATH.read_text(encoding="utf-8"), language)
                 self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             elif path == "/api/state":
                 self._send_json(200, server.handle_api(path, {}))
